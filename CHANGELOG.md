@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.0.0 (unreleased)
+## 2.0.0 (2026-12-01)
 
 Clipperino is now a GNOME Shell extension instead of a standalone app.
 
