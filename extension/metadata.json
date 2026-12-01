@@ -1,0 +1,10 @@
+{
+  "uuid": "clipperino@djshiye.github.io",
+  "name": "Clipperino",
+  "description": "Clipboard history built into GNOME Shell. Press Super+Shift+V or click the panel icon to search and paste anything you copied: text, links, images and files. History stays private on your computer, password-manager copies are skipped, and you can pause recording any time.",
+  "shell-version": ["50", "51"],
+  "url": "https://github.com/djshiye/clipperino",
+  "settings-schema": "org.gnome.shell.extensions.clipperino",
+  "gettext-domain": "clipperino",
+  "version-name": "2.0.0"
+}

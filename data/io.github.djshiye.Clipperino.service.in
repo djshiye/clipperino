@@ -1,3 +1,0 @@
-[D-BUS Service]
-Name=io.github.djshiye.Clipperino
-Exec=@bindir@/clipperino --gapplication-service

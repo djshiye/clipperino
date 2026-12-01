@@ -1,0 +1,276 @@
+/* Clipperino. Built on GNOME Shell's own menu styling: sizes, spacing and
+ * neutral overlays are set here, colours come from the shell theme and the
+ * accent colour, so light and dark both work. Tints use mid-tone colours
+ * at low opacity, which read on either background. */
+
+.clipperino-menu .popup-menu-content {
+  width: 28em;
+  padding: 8px;
+}
+
+/* ── Header ──────────────────────────────────────────────────────────── */
+.clipperino-header {
+  padding: 4px 4px 2px 4px;
+}
+.clipperino-header:hover,
+.clipperino-header:active,
+.clipperino-section:hover,
+.clipperino-footer:hover,
+.clipperino-footer:active {
+  background-color: transparent;
+}
+.clipperino-search {
+  border-radius: 14px;
+  padding: 10px 14px;
+  min-height: 20px;
+  font-size: 1.05em;
+}
+.clipperino-search-icon {
+  icon-size: 16px;
+  padding: 0 6px 0 0;
+}
+.clipperino-chips {
+  spacing: 6px;
+  padding-top: 10px;
+}
+.clipperino-chip {
+  border-radius: 999px;
+  padding: 5px 12px;
+  font-size: 0.88em;
+  font-weight: 600;
+  background-color: rgba(127, 127, 127, 0.12);
+  transition-duration: 150ms;
+}
+.clipperino-chip:hover {
+  background-color: rgba(127, 127, 127, 0.22);
+}
+.clipperino-chip:focus {
+  box-shadow: inset 0 0 0 2px st-transparentize(-st-accent-color, 0.3);
+}
+.clipperino-chip:checked {
+  background-color: -st-accent-color;
+  color: -st-accent-fg-color;
+}
+.clipperino-chip-box {
+  spacing: 6px;
+}
+.clipperino-chip-count {
+  font-size: 0.85em;
+  font-weight: 700;
+  font-feature-settings: "tnum";
+  color: rgba(127, 127, 127, 1);
+}
+.clipperino-chip:checked .clipperino-chip-count {
+  color: -st-accent-fg-color;
+}
+
+.clipperino-banner {
+  margin-top: 10px;
+  padding: 6px 6px 6px 12px;
+  spacing: 10px;
+  border-radius: 12px;
+  background-color: rgba(229, 165, 10, 0.18);
+  font-weight: 600;
+  font-size: 0.92em;
+}
+.clipperino-banner-icon {
+  icon-size: 16px;
+  color: #e5a50a;
+}
+.clipperino-banner-button {
+  border-radius: 999px;
+  padding: 4px 14px;
+  font-weight: 700;
+  background-color: rgba(229, 165, 10, 0.3);
+}
+.clipperino-banner-button:hover,
+.clipperino-banner-button:focus {
+  background-color: rgba(229, 165, 10, 0.45);
+}
+
+/* ── List ────────────────────────────────────────────────────────────── */
+.clipperino-scroll {
+  max-height: 32em;
+  margin-top: 2px;
+}
+.clipperino-section {
+  padding: 14px 10px 4px 10px;
+  font-size: 0.78em;
+  font-weight: 800;
+  color: rgba(127, 127, 127, 1);
+}
+
+.clipperino-row {
+  spacing: 12px;
+  padding: 8px;
+  border-radius: 14px;
+  transition-duration: 120ms;
+}
+.clipperino-row-text {
+  spacing: 2px;
+}
+.clipperino-title {
+  font-weight: 600;
+}
+.clipperino-snippet {
+  font-size: 0.9em;
+  color: rgba(127, 127, 127, 1);
+}
+.clipperino-mono {
+  font-family: monospace;
+  font-size: 0.92em;
+}
+.clipperino-snippet.clipperino-mono {
+  font-size: 0.85em;
+}
+.clipperino-caption {
+  font-size: 0.8em;
+  font-weight: 500;
+  color: rgba(127, 127, 127, 1);
+}
+
+/* Leading tiles, tinted by kind */
+.clipperino-tile {
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  background-color: rgba(127, 127, 127, 0.15);
+}
+.clipperino-tile-icon {
+  icon-size: 16px;
+}
+.clipperino-tile-link { background-color: rgba(53, 132, 228, 0.2); }
+.clipperino-tile-link .clipperino-tile-icon { color: #3584e4; }
+.clipperino-tile-email { background-color: rgba(38, 162, 105, 0.2); }
+.clipperino-tile-email .clipperino-tile-icon { color: #26a269; }
+.clipperino-tile-code { background-color: rgba(145, 65, 172, 0.22); }
+.clipperino-tile-code .clipperino-tile-icon { color: #9a5bb5; }
+.clipperino-tile-files { background-color: rgba(229, 165, 10, 0.2); }
+.clipperino-tile-files .clipperino-tile-icon { color: #d38b09; }
+.clipperino-swatch {
+  border: 1px solid rgba(127, 127, 127, 0.35);
+}
+
+/* Image entries: a wide preview card with details underneath */
+.clipperino-image-box {
+  spacing: 6px;
+}
+.clipperino-image-card {
+  height: 128px;
+  border-radius: 10px;
+  background-size: cover;
+  background-color: rgba(127, 127, 127, 0.12);
+  border: 1px solid rgba(127, 127, 127, 0.2);
+}
+.clipperino-image-meta {
+  spacing: 8px;
+  padding-left: 4px;
+  min-height: 30px;
+}
+.clipperino-meta-icon {
+  icon-size: 14px;
+  color: rgba(127, 127, 127, 1);
+}
+
+/* Pin and delete, shown on hover and keyboard focus */
+.clipperino-row-buttons {
+  spacing: 2px;
+}
+.clipperino-row-button {
+  border-radius: 999px;
+  padding: 7px;
+  transition-duration: 120ms;
+}
+.clipperino-row-button StIcon {
+  icon-size: 14px;
+}
+.clipperino-row-button:hover {
+  background-color: rgba(127, 127, 127, 0.24);
+}
+.clipperino-row-button.pinned {
+  color: -st-accent-color;
+}
+
+/* ── Empty states ────────────────────────────────────────────────────── */
+.clipperino-empty {
+  padding: 40px 28px 36px 28px;
+  spacing: 6px;
+}
+.clipperino-empty-badge {
+  width: 72px;
+  height: 72px;
+  border-radius: 999px;
+  background-color: rgba(127, 127, 127, 0.12);
+  margin-bottom: 10px;
+}
+.clipperino-empty-icon {
+  icon-size: 32px;
+  color: rgba(127, 127, 127, 1);
+}
+.clipperino-empty-title {
+  font-weight: 800;
+  font-size: 1.12em;
+}
+.clipperino-empty-text {
+  color: rgba(127, 127, 127, 1);
+  text-align: center;
+}
+
+/* ── Footer ──────────────────────────────────────────────────────────── */
+.clipperino-footer {
+  padding: 0 2px 0 8px;
+  spacing: 4px;
+}
+.clipperino-hints {
+  spacing: 6px;
+  font-size: 0.8em;
+  color: rgba(127, 127, 127, 1);
+}
+.clipperino-keycap {
+  padding: 1px 6px;
+  border-radius: 6px;
+  font-weight: 700;
+  background-color: rgba(127, 127, 127, 0.16);
+}
+.clipperino-hint-gap {
+  width: 8px;
+}
+.clipperino-undo {
+  spacing: 10px;
+  font-size: 0.9em;
+  font-weight: 600;
+}
+.clipperino-undo-button {
+  border-radius: 999px;
+  padding: 4px 14px;
+  font-weight: 700;
+  background-color: -st-accent-color;
+  color: -st-accent-fg-color;
+}
+.clipperino-icon-button {
+  border-radius: 999px;
+  padding: 9px;
+  transition-duration: 150ms;
+}
+.clipperino-icon-button:hover {
+  background-color: rgba(127, 127, 127, 0.2);
+}
+.clipperino-icon-button:focus {
+  box-shadow: inset 0 0 0 2px st-transparentize(-st-accent-color, 0.3);
+}
+.clipperino-icon-button:checked {
+  background-color: rgba(229, 165, 10, 0.22);
+  color: #e5a50a;
+}
+.clipperino-icon-button-box {
+  spacing: 6px;
+}
+.clipperino-icon-button-icon {
+  icon-size: 16px;
+}
+.clipperino-clear:confirm {
+  background-color: #e01b24;
+  color: #ffffff;
+  padding: 9px 14px 9px 12px;
+  font-weight: 700;
+}

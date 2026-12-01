@@ -45,7 +45,8 @@ jobs:
                          --exclude-drafts --exclude-pre-releases --json tagName -q '.[].tagName'); do
             [ "$i" -eq 0 ] && dir=new || dir=prev
             gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir "$dir" \
-              --pattern 'clipperino-[0-9]*.x86_64.rpm' --pattern 'clipperino-[0-9]*.src.rpm' || true
+              --pattern 'clipperino-[0-9]*.x86_64.rpm' --pattern 'clipperino-[0-9]*.noarch.rpm' \
+              --pattern 'clipperino-[0-9]*.src.rpm' || true
             i=$((i + 1))
           done
           ls -l new prev
@@ -60,13 +61,13 @@ jobs:
           gpg --batch --armor --export-options export-minimal --export "$FPR" > "$RUNNER_TEMP/key.asc"
           # Releases from before signing are left out (they would fail gpgcheck).
           python3 build-aux/dnf-repo.py --app "$APP" --url "$SITE_URL" --title Clipperino \
-            --summary "Clipboard history manager for GNOME" \
+            --summary "Clipboard history built into GNOME Shell" \
             --icon data/icons/hicolor/scalable/apps/io.github.djshiye.Clipperino.svg \
             --new new --prev prev --site site \
             --legacy 'fedora/{N}/x86_64' \
             --repo-file build-aux/clipperino.repo --key "$RUNNER_TEMP/key.asc"
           gpgconf --kill all
-          echo "evr=$(rpm -qp --nosignature --qf '%{VERSION}-%{RELEASE}' new/clipperino-[0-9]*.x86_64.rpm)" >> "$GITHUB_OUTPUT"
+          echo "evr=$(rpm -qp --nosignature --qf '%{VERSION}-%{RELEASE}' $(ls new/clipperino-[0-9]*.rpm | grep -v '\.src\.rpm$' | head -1))" >> "$GITHUB_OUTPUT"
           echo "### Signed with key \`$FPR\`" >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-pages-artifact@v3
@@ -108,12 +109,7 @@ jobs:
             "${{ needs.publish.outputs.evr }}" "$SITE_URL/fedora/\$releasever/\$basearch/"
       - name: Smoke test
         run: |
-          # Every library the binary links against resolves on this release.
-          ! ldd /usr/bin/clipperino | grep 'not found'
-          # Start it headless (GTK's Broadway backend) as far as a container
-          # allows: the clipboard itself needs a GNOME session and its portals,
-          # so a full run is not possible here. --help loads GTK and libadwaita
-          # and parses the app's options.
-          dnf install -y --setopt=install_weak_deps=False dbus-daemon
-          broadwayd :5 & sleep 2
-          GDK_BACKEND=broadway BROADWAY_DISPLAY=:5 dbus-run-session -- clipperino --help
+          # The extension and its settings schema are where GNOME Shell looks.
+          ext=/usr/share/gnome-shell/extensions/clipperino@djshiye.github.io
+          test -f $ext/metadata.json -a -f $ext/extension.js -a -f $ext/prefs.js
+          gsettings get org.gnome.shell.extensions.clipperino toggle-history

@@ -1,47 +1,46 @@
 name: CI
 
-# Pushes and pull requests: format, lint and unit tests on Fedora 44, with
-# the Cargo build cached between runs (a few minutes, mostly dnf).
-# Version tags (v*): build the RPM once on Fedora 44, the oldest supported
-# release (its %check runs the Meson validation tests); the same package
-# serves every newer Fedora. Sign it, publish the GitHub release, refresh
-# the signed dnf repository, and attach a Flatpak bundle.
-# Weekly: the same checks on Rawhide, to hear early about toolchain breakage.
+# Pushes and pull requests: unit tests, a syntax check of every script and
+# a schema check, on the stock Ubuntu runner (under a minute, no container).
+# Version tags (v*): build the noarch RPM once on Fedora 44, sign it, publish
+# the GitHub release with the RPM and the extensions.gnome.org bundle, and
+# refresh the signed dnf repository.
 on:
   push:
     branches: [main]
     tags: ["v*"]
   pull_request:
-  schedule:
-    - cron: "0 6 * * 1"
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   check:
-    name: Check (Fedora ${{ github.event_name == 'schedule' && 'rawhide' || '44' }})
+    name: Check
     if: github.ref_type != 'tag'
     runs-on: ubuntu-latest
-    container:
-      image: fedora:${{ github.event_name == 'schedule' && 'rawhide' || '44' }}
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install build dependencies
-        run: |
-          dnf install -y --setopt=install_weak_deps=False \
-            rust cargo clippy rustfmt gcc gtk4-devel libadwaita-devel \
-            sqlite-devel blueprint-compiler gettext
-
-      - uses: Swatinem/rust-cache@v2
-
-      - name: Format
-        run: cargo fmt --check
-
-      - name: Clippy
-        run: cargo clippy --all-targets -- -D warnings
-
       - name: Unit tests
-        run: cargo test
+        run: node --test tests/*.test.mjs
+
+      - name: Syntax
+        run: for f in $(find extension -name '*.js'); do node --check "$f"; done
+
+      - name: Settings schema
+        run: glib-compile-schemas --strict --dry-run extension/schemas
+
+      - name: Metadata
+        run: |
+          python3 - <<'PY'
+          import json
+          m = json.load(open("extension/metadata.json"))
+          assert m["uuid"] == "clipperino@djshiye.github.io", m["uuid"]
+          assert m["settings-schema"] == "org.gnome.shell.extensions.clipperino"
+          assert all(v.isdigit() for v in m["shell-version"]), m["shell-version"]
+          PY
 
   rpm:
     name: Build RPM (Fedora 44)
@@ -55,9 +54,7 @@ jobs:
       - name: Install build dependencies
         run: |
           dnf install -y --setopt=install_weak_deps=False \
-            rust cargo meson ninja-build gcc gtk4-devel libadwaita-devel \
-            sqlite-devel blueprint-compiler desktop-file-utils appstream gettext \
-            rpm-build rpmdevtools rpmlint cargo-rpm-macros python3 tar xz gnupg2
+            glib2 nodejs gnome-shell zip rpm-build rpmdevtools rpmlint python3 tar gnupg2
 
       # The only step that sees the signing secret, before any project code
       # runs: it exports the public half for the package and forgets the rest.
@@ -73,25 +70,26 @@ jobs:
           gpgconf --kill all
           rm -rf "$GNUPGHOME"
 
-      - name: Build RPM
+      - name: Build RPM and extension bundle
         run: |
-          VERSION=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
-          test "v$VERSION" = "$GITHUB_REF_NAME" || { echo "Tag $GITHUB_REF_NAME != Cargo.toml $VERSION"; exit 1; }
-          # Build everything outside the checkout: tar refuses to archive a
-          # directory that changes while it is read (its own output landing in it).
+          VERSION=$(python3 -c 'import json; print(json.load(open("extension/metadata.json"))["version-name"])')
+          test "v$VERSION" = "$GITHUB_REF_NAME" || { echo "Tag $GITHUB_REF_NAME != metadata.json $VERSION"; exit 1; }
+          grep -q "^Version: *$VERSION\$" build-aux/clipperino.spec || { echo "spec Version is not $VERSION"; exit 1; }
+          # Build outside the checkout: tar refuses to archive a directory
+          # that changes while it is read (its own output landing in it).
           DIST="$RUNNER_TEMP/dist"; mkdir -p "$DIST"
-          cargo vendor --locked "$DIST/vendor" > /dev/null
-          tar -C "$DIST" -cJf "$DIST/clipperino-${VERSION}-vendor.tar.xz" vendor
-          tar --no-wildcards-match-slash \
-              --exclude=./target --exclude=./.git --exclude=./spikes \
+          tar --exclude=./.git --exclude=./dist \
               --transform "s,^\./,clipperino-${VERSION}/," -czf "$DIST/clipperino-${VERSION}.tar.gz" .
-          cp "$DIST"/clipperino-${VERSION}*.tar.* ~/rpmbuild/SOURCES/
+          cp "$DIST/clipperino-${VERSION}.tar.gz" ~/rpmbuild/SOURCES/
           rpmbuild -ba build-aux/clipperino.spec
-          rpmlint build-aux/clipperino.spec ~/rpmbuild/RPMS/x86_64/clipperino-*.rpm
-          rpm -qp --requires ~/rpmbuild/RPMS/x86_64/clipperino-[0-9]*.rpm
+          rpmlint build-aux/clipperino.spec ~/rpmbuild/RPMS/noarch/clipperino-*.rpm
+          rpm -qp --requires ~/rpmbuild/RPMS/noarch/clipperino-[0-9]*.rpm
+          sh build-aux/pack.sh
           # One flat directory: the release and the repository take the files as they are.
           mkdir -p out
-          cp ~/rpmbuild/RPMS/x86_64/clipperino-[0-9]*.rpm ~/rpmbuild/SRPMS/clipperino-[0-9]*.src.rpm out/
+          cp ~/rpmbuild/RPMS/noarch/clipperino-[0-9]*.rpm ~/rpmbuild/SRPMS/clipperino-[0-9]*.src.rpm out/
+          mkdir -p out-src
+          cp "$DIST/clipperino-${VERSION}.tar.gz" dist/*.shell-extension.zip out-src/
 
       - name: Upload RPMs
         uses: actions/upload-artifact@v4
@@ -100,12 +98,13 @@ jobs:
           path: out/*.rpm
           if-no-files-found: error
 
-      # The spec downloads these from the release (Source0, Source1).
-      - name: Upload source tarballs
+      # The spec downloads the tarball from the release (Source0); the zip
+      # is what extensions.gnome.org takes.
+      - name: Upload sources and extension bundle
         uses: actions/upload-artifact@v4
         with:
           name: clipperino-sources
-          path: ~/rpmbuild/SOURCES/clipperino-*.tar.*
+          path: out-src/*
           if-no-files-found: error
 
   # Signing runs apart from the build, so no project code sees the private key.
@@ -173,42 +172,6 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             --title "Clipperino $VERSION" \
             --notes-file notes.md
-
-  # Built beside the RPM, never in its way: the release and dnf repository
-  # do not wait for it; the bundle is attached to the release afterwards.
-  flatpak:
-    name: Build Flatpak bundle
-    if: github.ref_type == 'tag'
-    runs-on: ubuntu-latest
-    container:
-      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-50
-      options: --privileged
-    steps:
-      - uses: actions/checkout@v4
-      - uses: flathub-infra/flatpak-github-actions/flatpak-builder@master
-        with:
-          bundle: clipperino.flatpak
-          manifest-path: build-aux/flatpak/io.github.djshiye.Clipperino.yml
-          cache-key: flatpak-builder-${{ github.sha }}
-
-  flatpak-upload:
-    name: Attach Flatpak bundle
-    needs: [flatpak, release]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: clipperino-x86_64.flatpak
-      - name: Upload to the release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          VERSION="${GITHUB_REF_NAME#v}"
-          mv clipperino.flatpak "clipperino-$VERSION.x86_64.flatpak"
-          gh release upload "$GITHUB_REF_NAME" "clipperino-$VERSION.x86_64.flatpak" \
-            --repo "$GITHUB_REPOSITORY"
 
   dnf-repo:
     name: Update dnf repository

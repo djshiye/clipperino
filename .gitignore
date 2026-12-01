@@ -1,18 +1,11 @@
-# Rust
-target/
-spikes/**/target/
-
-# Meson
-builddir/
-
 # Built packages: published as GitHub release assets, not committed
+dist/
 releases/
 *.rpm
+*.shell-extension.zip
+
+# Compiled settings schema (built by gnome-extensions pack or the RPM)
+gschemas.compiled
 
 # Editors
 .vscode/
-
-# Flatpak
-.flatpak-builder/
-build-flatpak/
-*.flatpak

@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist gettext-domain="clipperino">
+  <schema id="org.gnome.shell.extensions.clipperino" path="/org/gnome/shell/extensions/clipperino/">
+    <key name="toggle-history" type="as">
+      <default><![CDATA[['<Super><Shift>v']]]></default>
+      <summary>Open the clipboard history</summary>
+    </key>
+    <key name="max-history" type="u">
+      <range min="10" max="1000"/>
+      <default>200</default>
+      <summary>Maximum number of history entries</summary>
+      <description>Older unpinned entries are removed beyond this count.</description>
+    </key>
+    <key name="expire-days" type="u">
+      <range min="0" max="365"/>
+      <default>0</default>
+      <summary>Delete unpinned entries after this many days</summary>
+      <description>0 keeps entries until the history limit removes them.</description>
+    </key>
+    <key name="paste-on-select" type="b">
+      <default>true</default>
+      <summary>Paste into the app you were using when an entry is chosen</summary>
+    </key>
+    <key name="pause-recording" type="b">
+      <default>false</default>
+      <summary>Pause recording</summary>
+      <description>While set, copied content is not added to the history.</description>
+    </key>
+    <key name="record-images" type="b">
+      <default>true</default>
+      <summary>Keep copied images</summary>
+    </key>
+  </schema>
+</schemalist>
