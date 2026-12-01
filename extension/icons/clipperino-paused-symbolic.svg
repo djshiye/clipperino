@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <!-- clipboard outline with pause bars: recording is paused -->
+  <path fill="#2e3436" d="M6 0a1 1 0 0 0-1 1H3a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V3a2 2 0 0 0-2-2h-2a1 1 0 0 0-1-1zm0 2h4v1H6zM3 3h1a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1h1v11H3zm2.75 3.5h1.5v5.5h-1.5zm3 0h1.5v5.5h-1.5z"/>
+</svg>

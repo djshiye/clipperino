@@ -11,10 +11,11 @@ import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
 import GObject from 'gi://GObject';
 
-import {classify, preview, parseUriList, fileName} from './classify.js';
+import {classify, firstLines, preview, parseUriList, fileName} from './classify.js';
 
 const FORMAT_VERSION = 1;
 const SAVE_DELAY_MS = 500;
+export const UNDO_SECONDS = 6;
 
 export const ClipStore = GObject.registerClass({
     Signals: {'changed': {}},
@@ -32,6 +33,7 @@ export const ClipStore = GObject.registerClass({
         this._items = [];
         this._nextId = 1;
         this._saveId = 0;
+        this._trash = null;
         this._load();
         this._prune();
     }
@@ -95,18 +97,63 @@ export const ClipStore = GObject.registerClass({
         this._changed();
     }
 
+    /** Removes entries; they can be brought back with undo() for a few seconds. */
     remove(item) {
-        this._items = this._items.filter(i => i !== item);
-        this._deleteImageIfUnused(item);
+        this._trashItems([item]);
+    }
+
+    /** Removes every unpinned entry; pinned ones stay. Undoable like remove(). */
+    clearUnpinned() {
+        this._trashItems(this._items.filter(i => !i.pinned));
+    }
+
+    get canUndo() {
+        return this._trash !== null;
+    }
+
+    /** How many entries undo() would bring back. */
+    get undoCount() {
+        return this._trash?.items.length ?? 0;
+    }
+
+    /** Puts the last removed entries back where they were. */
+    undo() {
+        if (!this._trash)
+            return;
+        const {items, timeoutId} = this._trash;
+        GLib.source_remove(timeoutId);
+        this._trash = null;
+        const known = new Set(this._items.map(i => i.hash));
+        this._items.push(...items.filter(i => !known.has(i.hash)));
+        this._items.sort((a, b) => b.time - a.time);
         this._changed();
     }
 
-    /** Removes every unpinned entry; pinned ones stay. */
-    clearUnpinned() {
-        const gone = this._items.filter(i => !i.pinned);
-        this._items = this._items.filter(i => i.pinned);
-        gone.forEach(i => this._deleteImageIfUnused(i));
+    _trashItems(items) {
+        if (items.length === 0)
+            return;
+        this._commitTrash();
+        const gone = new Set(items);
+        this._items = this._items.filter(i => !gone.has(i));
+        // Image files stay on disk until the undo window closes.
+        const timeoutId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, UNDO_SECONDS, () => {
+            this._trash.timeoutId = 0;
+            this._commitTrash();
+            this.emit('changed');
+            return GLib.SOURCE_REMOVE;
+        });
+        this._trash = {items, timeoutId};
         this._changed();
+    }
+
+    _commitTrash() {
+        if (!this._trash)
+            return;
+        const {items, timeoutId} = this._trash;
+        if (timeoutId)
+            GLib.source_remove(timeoutId);
+        this._trash = null;
+        items.forEach(i => this._deleteImageIfUnused(i));
     }
 
     /** Drops expired and over-limit unpinned entries. */
@@ -210,6 +257,7 @@ export const ClipStore = GObject.registerClass({
     }
 
     destroy() {
+        this._commitTrash();
         if (this._saveId) {
             GLib.source_remove(this._saveId);
             this._saveId = 0;
@@ -242,7 +290,7 @@ function sanitize(raw) {
 function decorate(item) {
     if (item.kind === 'text') {
         Object.assign(item, classify(item.text));
-        item.title = preview(item.text);
+        [item.title, item.snippet] = firstLines(item.text);
         item.search = item.text;
     } else if (item.kind === 'files') {
         const names = parseUriList(item.text).map(fileName);

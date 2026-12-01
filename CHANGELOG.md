@@ -10,7 +10,13 @@ Clipperino is now a GNOME Shell extension instead of a standalone app.
 - **Native panel icon and menu**: search, filters, day groups, image
   thumbnails and colour swatches, in the shell's own style. The AppIndicator
   extension is no longer needed.
-- **Super+Shift+V** opens the menu; Enter pastes into the app you were using.
+- **Super+Shift+V** opens the menu; Enter pastes into the app you were using,
+  Shift+Enter copies only.
+- **Undo** for deleting and clearing (Undo button or Ctrl+Z).
+- Wide image previews, two-line text previews, tinted icons per kind,
+  filter counts, friendly times, and keyboard hints in the footer.
+- Middle-click the panel icon to pause or resume; a paused icon and banner
+  make the state obvious.
 - **Settings** live in GNOME's Extensions app.
 - History is kept in private files (0700/0600) under
   `~/.local/share/clipperino/extension/`. It starts empty; 1.x history is

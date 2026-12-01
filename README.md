@@ -30,18 +30,21 @@ so there is:
 ## Features
 
 - **History** of text, links, images and copied files, grouped into Pinned,
-  Today, Yesterday, This Week and Earlier.
+  Today, Yesterday, This Week and Earlier, with friendly times ("5 min ago").
+- **Rich previews**: images as wide preview cards with their size; multi-line
+  text shows its first two lines; links show the site, colour codes a swatch,
+  code a monospace font; each kind has its own tinted icon.
 - **Search** as you type, ignoring case and accents, across the full text of
-  every entry. Filters: All, Text, Images, Files.
+  every entry. Filters with live counts: All, Text, Images, Files.
 - **Paste on choose**: the entry goes back on the clipboard and is pasted
-  into the window you were using (Ctrl+Shift+V in terminals). Turn it off to
-  copy only.
-- **Recognises** links (shows the site), email addresses, colour codes (shows
-  a swatch), code (monospace) and images (thumbnail and size).
+  into the window you were using (Ctrl+Shift+V in terminals). Shift+Enter
+  does the opposite of your setting, so you can copy only (GNOME shows
+  "Copied") or paste just this once.
 - **Pin** entries so they are never trimmed; **delete** single entries;
-  **Clear** removes everything unpinned after a second click to confirm.
-- **Pause Recording** from the menu or settings; the panel icon dims while
-  paused.
+  **Clear** removes everything unpinned after a second click. Both can be
+  undone for a few seconds (Undo button or Ctrl+Z).
+- **Pause Recording** from the menu, settings, or by middle-clicking the
+  panel icon. The icon changes and the menu shows a banner while paused.
 - **Limits**: keep 10 to 1,000 entries, and optionally delete unpinned
   entries after 1, 7, 30 or 90 days.
 
@@ -53,11 +56,14 @@ so there is:
 | Type | Search |
 | ↓ / ↑ | Move through entries |
 | Enter | Paste the selected entry (from the search field: the first one) |
+| Shift+Enter | Copy only (or paste, if pasting is turned off) |
 | Ctrl+1 … Ctrl+9 | Paste one of the first nine entries |
 | Alt+1 … Alt+4 | All, Text, Images, Files |
 | Ctrl+P | Pin or unpin the selected entry |
 | Delete | Delete the selected entry |
+| Ctrl+Z | Undo the last delete or clear |
 | Esc | Close |
+| Middle-click the icon | Pause or resume recording |
 
 <img src="data/screenshots/preferences.png" width="400" alt="Settings in the Extensions app">
 

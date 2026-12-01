@@ -4,8 +4,8 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
-    chooseFormat, classify, daySection, fileName, isTerminal, matches,
-    parseUriList, preview,
+    chooseFormat, classify, daySection, fileName, firstLines, isTerminal, matches,
+    parseUriList, preview, timeAgo,
 } from '../extension/lib/classify.js';
 
 test('classifies common clips', () => {
@@ -72,4 +72,19 @@ test('format preference: files, then text, then images', () => {
     assert.deepEqual(chooseFormat(['image/png', 'image/jpeg'], true), {kind: 'image', mime: 'image/png'});
     assert.equal(chooseFormat(['image/png'], false), null);
     assert.equal(chooseFormat(['application/octet-stream'], true), null);
+});
+
+test('relative times for the last day', () => {
+    const now = 1_000_000_000_000;
+    assert.deepEqual(timeAgo(now - 20_000, now), {unit: 'now', n: 0});
+    assert.deepEqual(timeAgo(now - 5 * 60_000, now), {unit: 'min', n: 5});
+    assert.deepEqual(timeAgo(now - 3 * 3600_000, now), {unit: 'hour', n: 3});
+    assert.equal(timeAgo(now - 25 * 3600_000, now), null);
+    assert.deepEqual(timeAgo(now + 5000, now), {unit: 'now', n: 0});
+});
+
+test('two-line previews skip blank lines', () => {
+    assert.deepEqual(firstLines('Kind regards,\n\n  Dino  \nmore'), ['Kind regards,', 'Dino']);
+    assert.deepEqual(firstLines('one line'), ['one line', '']);
+    assert.deepEqual(firstLines('\n\n  x\t y '), ['x y', '']);
 });

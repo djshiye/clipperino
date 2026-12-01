@@ -1,6 +1,5 @@
 // Clipperino: clipboard history built into GNOME Shell.
 
-import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
@@ -18,7 +17,6 @@ const PRUNE_INTERVAL_S = 3600;
 export default class ClipperinoExtension extends Extension {
     enable() {
         this._settings = this.getSettings();
-        this.icon = Gio.icon_new_for_string(`${this.path}/icons/clipperino-symbolic.svg`);
 
         this._store = new ClipStore(this._settings);
         this._watcher = new ClipboardWatcher(this._settings, this._store);
@@ -53,6 +51,5 @@ export default class ClipperinoExtension extends Extension {
         this._store.destroy();
         this._indicator = this._watcher = this._paster = this._store = null;
         this._settings = null;
-        this.icon = null;
     }
 }

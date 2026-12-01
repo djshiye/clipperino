@@ -146,3 +146,21 @@ export function chooseFormat(mimes, recordImages) {
         return {kind: 'image', mime: IMAGE_MIME};
     return null;
 }
+
+/** How long ago `time` was, for entries from the last 24 hours, else null. */
+export function timeAgo(time, now = Date.now()) {
+    const s = Math.max(0, Math.floor((now - time) / 1000));
+    if (s < 60)
+        return {unit: 'now', n: 0};
+    if (s < 3600)
+        return {unit: 'min', n: Math.floor(s / 60)};
+    if (s < 24 * 3600)
+        return {unit: 'hour', n: Math.floor(s / 3600)};
+    return null;
+}
+
+/** The first two non-empty lines of a text, trimmed, for a two-line preview. */
+export function firstLines(text, max = 160) {
+    const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+    return [preview(lines[0] ?? '', max), lines.length > 1 ? preview(lines[1], max) : ''];
+}
