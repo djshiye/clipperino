@@ -98,7 +98,8 @@ Packages and repository metadata are signed; dnf asks once to trust the key
 extension as above. You can also:
 
 - remove the AppIndicator extension if nothing else needs it;
-- revoke the old remote-desktop permission in Settings › Apps › Clipperino;
+- delete `~/.config/autostart/io.github.djshiye.Clipperino.desktop` if it is
+  still there (1.x used it to start at login);
 - delete the old history (`~/.local/share/clipperino/history.db` and
   `~/.local/share/clipperino/images/`). 2.0 starts with an empty history.
 
