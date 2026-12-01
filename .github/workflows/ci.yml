@@ -167,11 +167,22 @@ jobs:
             on {print}
           ' CHANGELOG.md > notes.md
           test -s notes.md || { echo "No CHANGELOG.md section for $VERSION"; exit 1; }
-          gh release create "$GITHUB_REF_NAME" \
-            assets/clipperino-sources/* assets/clipperino-rpms/*.rpm \
-            --repo "$GITHUB_REPOSITORY" \
-            --title "Clipperino $VERSION" \
-            --notes-file notes.md
+          ASSETS=(assets/clipperino-sources/* assets/clipperino-rpms/*.rpm)
+          # A release published from the GitHub website already exists when
+          # its tag push gets here: fill it in instead of failing.
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "${ASSETS[@]}" \
+              --repo "$GITHUB_REPOSITORY" --clobber
+            gh release edit "$GITHUB_REF_NAME" \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "Clipperino $VERSION" \
+              --notes-file notes.md
+          else
+            gh release create "$GITHUB_REF_NAME" "${ASSETS[@]}" \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "Clipperino $VERSION" \
+              --notes-file notes.md
+          fi
 
   dnf-repo:
     name: Update dnf repository
