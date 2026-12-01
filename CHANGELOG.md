@@ -1,5 +1,24 @@
 # Changelog
 
+## 2.0.0 (unreleased)
+
+Clipperino is now a GNOME Shell extension instead of a standalone app.
+
+- **No more sharing indicator.** The clipboard is read from inside the
+  shell, so GNOME no longer asks for remote-desktop access or shows the
+  orange "screen is being shared" icon while Clipperino runs.
+- **Native panel icon and menu**: search, filters, day groups, image
+  thumbnails and colour swatches, in the shell's own style. The AppIndicator
+  extension is no longer needed.
+- **Super+Shift+V** opens the menu; Enter pastes into the app you were using.
+- **Settings** live in GNOME's Extensions app.
+- History is kept in private files (0700/0600) under
+  `~/.local/share/clipperino/extension/`. It starts empty; 1.x history is
+  left untouched on disk.
+- Removed: the separate window, the emoji and symbol picker (GNOME has one:
+  Ctrl+. in most apps), the Flatpak build, and the Rust code base.
+- The RPM is now noarch and needs GNOME Shell 50 or later.
+
 ## 1.4.0 (2026-11-04)
 
 - **Signed packages**: the RPMs and the dnf repository metadata are signed,

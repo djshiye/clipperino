@@ -1,77 +1,63 @@
-%global app_id io.github.djshiye.Clipperino
+%global uuid clipperino@djshiye.github.io
+%global schema org.gnome.shell.extensions.clipperino
 
 Name:           clipperino
-Version:        1.4.0
+Version:        2.0.0
 Release:        1%{?dist}
-Summary:        Clipboard history manager for GNOME
+Summary:        Clipboard history built into GNOME Shell
 
 License:        MIT
 URL:            https://github.com/djshiye/Clipperino
 Source0:        %{url}/releases/download/v%{version}/%{name}-%{version}.tar.gz
-# cargo vendor --locked, from the same tag
-Source1:        %{url}/releases/download/v%{version}/%{name}-%{version}-vendor.tar.xz
 # The public package signing key; CI exports it from the signing secret.
-Source2:        RPM-GPG-KEY-djshiye
+Source1:        RPM-GPG-KEY-djshiye
 
-BuildRequires:  cargo-rpm-macros >= 24
-BuildRequires:  meson >= 1.0
-BuildRequires:  gcc
-BuildRequires:  pkgconfig(gtk4) >= 4.22
-BuildRequires:  pkgconfig(libadwaita-1) >= 1.9
-BuildRequires:  pkgconfig(sqlite3)
-BuildRequires:  pkgconfig(gio-2.0)
-BuildRequires:  blueprint-compiler
-BuildRequires:  desktop-file-utils
-BuildRequires:  appstream
-BuildRequires:  gettext
+BuildArch:      noarch
+BuildRequires:  glib2
+BuildRequires:  nodejs
 
-Requires:       gtk4%{?_isa} >= 4.22
-Requires:       libadwaita%{?_isa} >= 1.9
-Requires:       hicolor-icon-theme
-# Clipboard monitoring, the global shortcut and autostart all go through portals.
-Recommends:     xdg-desktop-portal-gnome
-# The status icon is an AppIndicator; GNOME Shell shows it with this extension.
-Recommends:     gnome-shell-extension-appindicator
-# Renamed from Clipped in 1.1.0.
+Requires:       gnome-shell >= 50
+# Clipperino 1.x was a standalone GTK app that needed this for its tray icon.
+# The extension draws its own panel icon.
 Obsoletes:      clipped < 1.1.0
 Provides:       clipped = %{version}-%{release}
 
 %description
-Clipperino keeps a history of the text and images you copy and lets you paste
-any of them back into the app you were using. It runs in the background on
-GNOME (Wayland) using desktop portals, opens with Super+Shift+V, and includes
-a searchable emoji and symbol picker.
+Clipperino keeps a history of the text, links, images and files you copy and
+pastes any of them back into the app you are using. It is a GNOME Shell
+extension: it lives in the top bar, opens with Super+Shift+V, and reads the
+clipboard from inside the shell, so there is no permission dialog, no
+"screen is being shared" indicator and no background app.
+
+After installing, log out and back in once, then turn it on in the
+Extensions app or with: gnome-extensions enable %{uuid}
 
 %prep
-%autosetup -n %{name}-%{version} -a1
-%cargo_prep -v vendor
+%autosetup -n %{name}-%{version}
 
 %build
-export CARGO_HOME="$PWD/.cargo"
-export RUSTFLAGS="%{build_rustflags}"
-%meson -Doffline=true
-%meson_build
+# Nothing to build: the extension is JavaScript loaded by GNOME Shell.
 
 %install
-%meson_install
+install -d %{buildroot}%{_datadir}/gnome-shell/extensions/%{uuid}
+cp -pr extension/metadata.json extension/extension.js extension/prefs.js \
+       extension/stylesheet.css extension/lib extension/icons \
+       %{buildroot}%{_datadir}/gnome-shell/extensions/%{uuid}/
+install -Dpm 0644 extension/schemas/%{schema}.gschema.xml \
+       %{buildroot}%{_datadir}/glib-2.0/schemas/%{schema}.gschema.xml
 # The DNF repository definition and its signing key, so the repository keeps itself configured.
 install -Dpm 0644 build-aux/%{name}.repo %{buildroot}%{_sysconfdir}/yum.repos.d/%{name}.repo
-install -Dpm 0644 %{SOURCE2} %{buildroot}%{_sysconfdir}/pki/rpm-gpg/RPM-GPG-KEY-djshiye-%{name}
+install -Dpm 0644 %{SOURCE1} %{buildroot}%{_sysconfdir}/pki/rpm-gpg/RPM-GPG-KEY-djshiye-%{name}
 
 %check
-%meson_test
+glib-compile-schemas --strict --dry-run extension/schemas
+node --test tests/*.test.mjs
 
 %files
 %license LICENSE
-%doc README.md docs/FEDORA_REBUILD_PLAN.md
-%{_bindir}/%{name}
-%{_mandir}/man1/%{name}.1*
-%{_datadir}/applications/%{app_id}.desktop
-%{_datadir}/dbus-1/services/%{app_id}.service
-%{_datadir}/glib-2.0/schemas/%{app_id}.gschema.xml
-%{_datadir}/icons/hicolor/scalable/apps/%{app_id}.svg
-%{_datadir}/icons/hicolor/symbolic/apps/%{app_id}-symbolic.svg
-%{_datadir}/metainfo/%{app_id}.metainfo.xml
+%doc README.md CHANGELOG.md
+%{_datadir}/gnome-shell/extensions/%{uuid}/
+%{_datadir}/glib-2.0/schemas/%{schema}.gschema.xml
 # Plain %%config, not noreplace: an upgrade replaces an older hand-added copy
 # (saved as .rpmorig/.rpmsave), which is how users of the old per-Fedora
 # repository move to the signed one.
@@ -79,6 +65,11 @@ install -Dpm 0644 %{SOURCE2} %{buildroot}%{_sysconfdir}/pki/rpm-gpg/RPM-GPG-KEY-
 %{_sysconfdir}/pki/rpm-gpg/RPM-GPG-KEY-djshiye-%{name}
 
 %changelog
+* Tue Dec 01 2026 Dino Klisura <115914552+djshiye@users.noreply.github.com> - 2.0.0-1
+- Rebuilt as a GNOME Shell extension: no permission dialog, no sharing
+  indicator, no background app, native panel icon and menu
+- Settings in the Extensions app; history kept in private files
+
 * Wed Nov 04 2026 Dino Klisura <115914552+djshiye@users.noreply.github.com> - 1.4.0-1
 - Signed packages and dnf repository; one package for every Fedora release
 - The package installs its own repository file and signing key
