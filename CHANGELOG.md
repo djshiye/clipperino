@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.0.1 (2026-12-02)
+
+- **Works on GNOME 51.** Clipperino 2.0.0 failed to start on GNOME 51
+  (Fedora 45) and showed an error in Extensions, because GNOME 51 removed a
+  function it used to set up pasting. It now uses the shell's own way to
+  reach the keyboard, which works on GNOME 50 and 51.
+
 ## 2.0.0 (2026-12-01)
 
 Clipperino is now a GNOME Shell extension instead of a standalone app.
