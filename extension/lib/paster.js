@@ -13,7 +13,8 @@ const KEY_GAP_MS = 12;
 export class Paster {
     constructor(store) {
         this._store = store;
-        this._keyboard = Clutter.get_default_backend().get_default_seat()
+        // The stage's backend (the global default backend is gone in GNOME 51).
+        this._keyboard = global.stage.context.get_backend().get_default_seat()
             .create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
         this._timeouts = new Set();
     }

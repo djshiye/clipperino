@@ -6,5 +6,5 @@
   "url": "https://github.com/djshiye/clipperino",
   "settings-schema": "org.gnome.shell.extensions.clipperino",
   "gettext-domain": "clipperino",
-  "version-name": "2.0.0"
+  "version-name": "2.0.1"
 }
