@@ -18,6 +18,15 @@ import {gettext as _, ngettext} from 'resource:///org/gnome/shell/extensions/ext
 import {daySection, matches, timeAgo} from './classify.js';
 
 const MAX_ROWS = 120;
+// Rows built right away when the list changes: enough to fill the visible
+// part of the menu. The rest are added in small batches once the menu has
+// finished opening, so opening never waits for the whole list.
+const FIRST_ROWS = 12;
+const MORE_ROWS = 12;
+const MORE_DELAY_MS = 220;
+// History changes while the menu is closed are rebuilt shortly afterwards,
+// so the menu is ready before it is opened.
+const PRERENDER_DELAY_MS = 400;
 const CONFIRM_MS = 4000;
 // Wait for the menu to close and focus to return before pasting.
 const PASTE_DELAY_MS = 120;
@@ -65,6 +74,11 @@ function whenLabel(time) {
     if (section === 'week')
         return dt.format('%a, %R');
     return dt.format('%e %b').trim();
+}
+
+/** Changes at midnight, when "Today" and "Yesterday" headers move. */
+function dayKey() {
+    return GLib.DateTime.new_now_local().format('%F');
 }
 
 function caption(item) {
@@ -135,7 +149,7 @@ class ClipRow extends PopupMenu.PopupBaseMenuItem {
         text.add_child(label(item.title, `clipperino-title${mono}`));
         if (item.snippet)
             text.add_child(label(item.snippet, `clipperino-snippet${mono}`));
-        text.add_child(label(caption(item), 'clipperino-caption'));
+        text.add_child(this._caption = label(caption(item), 'clipperino-caption'));
         this.add_child(text);
         this.add_child(this._buttonBox());
     }
@@ -147,7 +161,7 @@ class ClipRow extends PopupMenu.PopupBaseMenuItem {
             x_expand: true,
             style_class: 'clipperino-image-box',
         });
-        const uri = GLib.filename_to_uri(store.imagePath(item), null);
+        const uri = GLib.filename_to_uri(store.previewPath(item), null);
         box.add_child(new St.Bin({
             style_class: 'clipperino-image-card',
             style: `background-image: url("${uri}");`,
@@ -155,12 +169,19 @@ class ClipRow extends PopupMenu.PopupBaseMenuItem {
         }));
         const meta = new St.BoxLayout({style_class: 'clipperino-image-meta', x_expand: true});
         meta.add_child(new St.Icon({icon_name: 'image-x-generic-symbolic', style_class: 'clipperino-meta-icon'}));
-        meta.add_child(label(caption(item), 'clipperino-caption', {
+        meta.add_child(this._caption = label(caption(item), 'clipperino-caption', {
             x_expand: true, y_align: Clutter.ActorAlign.CENTER,
         }));
         meta.add_child(this._buttonBox());
         box.add_child(meta);
         this.add_child(box);
+    }
+
+    /** Refreshes "5 min ago" without rebuilding the row. */
+    refreshCaption() {
+        const text = caption(this.item);
+        if (this._caption.text !== text)
+            this._caption.text = text;
     }
 
     _makeTile(item) {
@@ -269,6 +290,12 @@ class ClipIndicator extends PanelMenu.Button {
         this._pendingPaste = false;
         this._confirmId = 0;
         this._focusLaterId = 0;
+        this._moreId = 0;
+        this._pendingMore = null;
+        this._prerenderId = 0;
+        this._keepItem = null;
+        this._quiet = false;
+        this._renderedDay = '';
         this._dirty = true;
 
         this._icon = new St.Icon({style_class: 'system-status-icon clipperino-panel-icon'});
@@ -290,16 +317,15 @@ class ClipIndicator extends PanelMenu.Button {
         this.menu.connect('open-state-changed', (_m, open) => this._onOpenChanged(open));
         this.menu.actor.connect('key-press-event', (_a, event) => this._onMenuKey(event));
 
-        store.connectObject('changed', () => {
-            this._dirty = true;
-            if (this.menu.isOpen)
-                this._render();
-        }, this);
+        store.connectObject(
+            'changed', () => this._invalidate(),
+            'preview-ready', () => this._invalidate(),
+            this);
         this._settings.connectObject(
             'changed::pause-recording', () => this._syncPause(),
             'changed::paste-on-select', () => this._syncHints(),
             this);
-        this._syncPause();
+        this._syncPause(); // also builds the list in the background
         this._syncHints();
     }
 
@@ -323,7 +349,8 @@ class ClipIndicator extends PanelMenu.Button {
         this._search.connect('secondary-icon-clicked', () => this._search.set_text(''));
         this._search.clutter_text.connect('text-changed', () => {
             this._search.set_secondary_icon(this._search.get_text() ? this._clearSearchIcon : null);
-            this._render();
+            if (!this._quiet)
+                this._render();
         });
         this._search.clutter_text.connect('key-press-event', (_a, event) => this._onSearchKey(event));
         box.add_child(this._search);
@@ -499,9 +526,24 @@ class ClipIndicator extends PanelMenu.Button {
         else
             this._pauseButton.remove_style_pseudo_class('checked');
         this._pausedBanner.visible = paused;
+        this._invalidate();
+    }
+
+    /** The list is out of date: redraw now if open, or soon in the background. */
+    _invalidate() {
         this._dirty = true;
-        if (this.menu.isOpen)
+        if (this.menu.isOpen) {
             this._render();
+            return;
+        }
+        if (this._prerenderId)
+            return;
+        this._prerenderId = GLib.timeout_add(GLib.PRIORITY_LOW, PRERENDER_DELAY_MS, () => {
+            this._prerenderId = 0;
+            if (this._dirty && !this.menu.isOpen)
+                this._render();
+            return GLib.SOURCE_REMOVE;
+        });
     }
 
     _syncHints() {
@@ -560,42 +602,34 @@ class ClipIndicator extends PanelMenu.Button {
 
     _render() {
         this._dirty = false;
+        this._renderedDay = dayKey();
+        this._cancelMore();
         this._syncCounts();
         this._syncUndo();
         const hadFocus = global.stage.get_key_focus();
         const focusedItem = hadFocus instanceof ClipRow ? hadFocus.item : null;
+        const keepItem = this._keepItem;
+        this._keepItem = null;
         this._section.removeAll();
 
         const items = this._visibleItems().slice(0, MAX_ROWS);
-        const now = Date.now();
-        const callbacks = {
-            pin: item => this._store.togglePin(item),
-            remove: item => this._removeAndRefocus(item),
-            type: ch => this._typeIntoSearch(ch),
-            focus: row => ensureActorVisibleInScrollView(this._scroll, row),
+        // Build at least up to the row that has (or will get) focus.
+        const first = Math.max(FIRST_ROWS,
+            items.indexOf(focusedItem) + 1, items.indexOf(keepItem) + 1);
+        const state = {
+            items,
+            now: Date.now(),
+            lastSection: null,
+            callbacks: {
+                pin: item => this._store.togglePin(item),
+                remove: item => this._removeAndRefocus(item),
+                type: ch => this._typeIntoSearch(ch),
+                focus: row => ensureActorVisibleInScrollView(this._scroll, row),
+            },
         };
-        let lastSection = null;
-        let refocus = null;
-        for (const item of items) {
-            const section = item.pinned ? 'pinned' : daySection(item.time, now);
-            if (section !== lastSection) {
-                const header = new PopupMenu.PopupBaseMenuItem({
-                    reactive: false, can_focus: false, style_class: 'clipperino-section',
-                });
-                header.add_child(new St.Label({text: SECTION_TITLES[section]()}));
-                this._section.addMenuItem(header);
-                lastSection = section;
-            }
-            const row = new ClipRow(item, this._store, callbacks);
-            row.connect('activate', (_row, event) => {
-                const shift = event && (event.get_state() & Clutter.ModifierType.SHIFT_MASK) !== 0;
-                this._choose(item, shift);
-                this.menu.close();
-            });
-            this._section.addMenuItem(row);
-            if (item === focusedItem)
-                refocus = row;
-        }
+        const refocus = this._addRows(state, 0, first, focusedItem);
+        if (first < items.length)
+            this._scheduleMore(state, first);
         this._scroll.visible = items.length > 0;
         this._showEmpty(items.length === 0);
         // While opening, the shell records the current focus to restore on
@@ -606,6 +640,64 @@ class ClipIndicator extends PanelMenu.Button {
             refocus.grab_key_focus();
         else if (focusedItem || !hadFocus || !this.menu.actor.contains(hadFocus))
             this._search.grab_key_focus();
+    }
+
+    /** Adds rows `from` to `to`; returns the row for `wanted`, if built. */
+    _addRows(state, from, to, wanted = null) {
+        let found = null;
+        for (const item of state.items.slice(from, to)) {
+            const section = item.pinned ? 'pinned' : daySection(item.time, state.now);
+            if (section !== state.lastSection) {
+                const header = new PopupMenu.PopupBaseMenuItem({
+                    reactive: false, can_focus: false, style_class: 'clipperino-section',
+                });
+                header.add_child(new St.Label({text: SECTION_TITLES[section]()}));
+                this._section.addMenuItem(header);
+                state.lastSection = section;
+            }
+            const row = new ClipRow(item, this._store, state.callbacks);
+            row.connect('activate', (_row, event) => {
+                const shift = event && (event.get_state() & Clutter.ModifierType.SHIFT_MASK) !== 0;
+                this._choose(item, shift);
+                this.menu.close();
+            });
+            this._section.addMenuItem(row);
+            if (item === wanted)
+                found = row;
+        }
+        return found;
+    }
+
+    /** Adds the remaining rows a few at a time, between frames. */
+    _scheduleMore(state, from) {
+        // Rows nobody can see yet cost time when the menu first appears:
+        // while closed, wait until it opens.
+        if (!this.menu.isOpen) {
+            this._pendingMore = {state, from};
+            return;
+        }
+        const step = () => {
+            const to = from + MORE_ROWS;
+            this._addRows(state, from, to);
+            from = to;
+            if (from < state.items.length)
+                return GLib.SOURCE_CONTINUE;
+            this._moreId = 0;
+            return GLib.SOURCE_REMOVE;
+        };
+        // Let the opening animation finish first.
+        this._moreId = GLib.timeout_add(GLib.PRIORITY_LOW, MORE_DELAY_MS, () => {
+            this._moreId = GLib.idle_add(GLib.PRIORITY_LOW, step);
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _cancelMore() {
+        this._pendingMore = null;
+        if (this._moreId) {
+            GLib.source_remove(this._moreId);
+            this._moreId = 0;
+        }
     }
 
     _showEmpty(empty) {
@@ -632,7 +724,9 @@ class ClipIndicator extends PanelMenu.Button {
         const rows = this._section._getMenuItems().filter(r => r instanceof ClipRow);
         const index = rows.findIndex(r => r.item === item);
         const next = rows[index + 1]?.item ?? rows[index - 1]?.item ?? null;
+        this._keepItem = next;
         this._store.remove(item);
+        this._keepItem = null;
         const row = this._section._getMenuItems().find(r => r instanceof ClipRow && r.item === next);
         if (row)
             row.grab_key_focus();
@@ -722,11 +816,27 @@ class ClipIndicator extends PanelMenu.Button {
                     this._search.grab_key_focus();
                 return GLib.SOURCE_REMOVE;
             });
+            const searched = this._search.get_text() !== '';
+            this._quiet = true;
             this._search.set_text('');
-            if (this._filter !== 'all')
+            this._quiet = false;
+            if (this._filter !== 'all') {
                 this._setFilter('all');
-            else
-                this._render(); // also refreshes "5 min ago" labels
+            } else if (this._dirty || searched || this._renderedDay !== dayKey()) {
+                this._render();
+            } else {
+                // The list is already built: only refresh "5 min ago".
+                this._syncUndo();
+                for (const row of this._section._getMenuItems()) {
+                    if (row instanceof ClipRow)
+                        row.refreshCaption();
+                }
+                if (this._pendingMore) {
+                    const {state, from} = this._pendingMore;
+                    this._pendingMore = null;
+                    this._scheduleMore(state, from);
+                }
+            }
             this._scroll.vadjustment.value = 0;
             return;
         }
@@ -754,6 +864,9 @@ class ClipIndicator extends PanelMenu.Button {
     destroy() {
         if (this._focusLaterId)
             GLib.source_remove(this._focusLaterId);
+        if (this._prerenderId)
+            GLib.source_remove(this._prerenderId);
+        this._cancelMore();
         this._resetClear();
         super.destroy();
     }

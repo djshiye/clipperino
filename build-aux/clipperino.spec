@@ -2,7 +2,7 @@
 %global schema org.gnome.shell.extensions.clipperino
 
 Name:           clipperino
-Version:        2.0.1
+Version:        2.0.2
 Release:        1%{?dist}
 Summary:        Clipboard history built into GNOME Shell
 
@@ -65,6 +65,9 @@ node --test tests/*.test.mjs
 %{_sysconfdir}/pki/rpm-gpg/RPM-GPG-KEY-djshiye-%{name}
 
 %changelog
+* Fri Dec 04 2026 Dino Klisura <115914552+djshiye@users.noreply.github.com> - 2.0.2-1
+- Open the history menu much faster
+
 * Wed Dec 02 2026 Dino Klisura <115914552+djshiye@users.noreply.github.com> - 2.0.1-1
 - Fix the extension failing to start on GNOME 51
 
