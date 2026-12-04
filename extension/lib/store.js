@@ -3,10 +3,12 @@
 // Layout under ~/.local/share/clipperino/extension/ (directory 0700):
 //   history.json   every entry, newest first (file 0600)
 //   images/        one PNG per image entry, named by content hash (files 0600)
+//   previews/      a smaller copy of each large image, for the menu (files 0600)
 //
 // Clipboard content is never logged. Writes are batched (half a second) and
 // flushed when the extension is disabled.
 
+import GdkPixbuf from 'gi://GdkPixbuf';
 import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
 import GObject from 'gi://GObject';
@@ -15,27 +17,42 @@ import {classify, firstLines, preview, parseUriList, fileName} from './classify.
 
 const FORMAT_VERSION = 1;
 const SAVE_DELAY_MS = 500;
+// Previews are wide enough for the menu's image card on a 2x screen.
+// Decoding a full-size screenshot each time the menu opens is what made it slow.
+const PREVIEW_WIDTH = 960;
+const FILE_FLAGS = Gio.FileCreateFlags.PRIVATE | Gio.FileCreateFlags.REPLACE_DESTINATION;
 export const UNDO_SECONDS = 6;
 
 export const ClipStore = GObject.registerClass({
-    Signals: {'changed': {}},
+    Signals: {'changed': {}, 'preview-ready': {}},
 }, class ClipStore extends GObject.Object {
     constructor(settings) {
         super();
         this._settings = settings;
         this._dir = GLib.build_filenamev([GLib.get_user_data_dir(), 'clipperino', 'extension']);
         this._imagesDir = GLib.build_filenamev([this._dir, 'images']);
+        this._previewsDir = GLib.build_filenamev([this._dir, 'previews']);
         GLib.mkdir_with_parents(this._imagesDir, 0o700);
+        GLib.mkdir_with_parents(this._previewsDir, 0o700);
         // Tighten permissions even if the directories already existed.
-        for (const d of [GLib.build_filenamev([GLib.get_user_data_dir(), 'clipperino']), this._dir, this._imagesDir])
+        for (const d of [GLib.build_filenamev([GLib.get_user_data_dir(), 'clipperino']),
+            this._dir, this._imagesDir, this._previewsDir])
             GLib.chmod(d, 0o700);
         this._file = Gio.File.new_for_path(GLib.build_filenamev([this._dir, 'history.json']));
         this._items = [];
         this._nextId = 1;
         this._saveId = 0;
         this._trash = null;
+        this._previewQueue = [];
+        this._previewBusy = false;
+        this._cancellable = new Gio.Cancellable();
         this._load();
         this._prune();
+        // Make previews for large images saved before previews existed.
+        for (const item of this._items) {
+            if (item.kind === 'image' && !item.preview && needsPreview(item))
+                this._queuePreview(item.image, null);
+        }
     }
 
     get items() {
@@ -44,6 +61,15 @@ export const ClipStore = GObject.registerClass({
 
     imagePath(item) {
         return item.image ? GLib.build_filenamev([this._imagesDir, item.image]) : null;
+    }
+
+    /** What the menu shows: the small preview if there is one, else the image. */
+    previewPath(item) {
+        return item.preview ? this._previewPathFor(item.image) : this.imagePath(item);
+    }
+
+    _previewPathFor(name) {
+        return GLib.build_filenamev([this._previewsDir, name]);
     }
 
     /** Add text, files or an image; an equal entry moves to the top instead. */
@@ -62,8 +88,7 @@ export const ClipStore = GObject.registerClass({
         if (!existing) {
             const name = `${hash}.png`;
             const file = Gio.File.new_for_path(GLib.build_filenamev([this._imagesDir, name]));
-            file.replace_contents_bytes_async(bytes, null, false,
-                Gio.FileCreateFlags.PRIVATE | Gio.FileCreateFlags.REPLACE_DESTINATION, null,
+            file.replace_contents_bytes_async(bytes, null, false, FILE_FLAGS, null,
                 (f, res) => {
                     try {
                         f.replace_contents_finish(res);
@@ -72,6 +97,8 @@ export const ClipStore = GObject.registerClass({
                     }
                 });
             this._add({kind: 'image', image: name, width, height, hash});
+            if (needsPreview({width}))
+                this._queuePreview(name, bytes);
         } else {
             this._add({kind: 'image', hash});
         }
@@ -190,11 +217,89 @@ export const ClipStore = GObject.registerClass({
     _deleteImageIfUnused(item) {
         if (!item.image || this._items.some(i => i.image === item.image))
             return;
-        try {
-            Gio.File.new_for_path(this.imagePath(item)).delete(null);
-        } catch {
-            // Already gone.
+        for (const path of [this.imagePath(item), this._previewPathFor(item.image)]) {
+            try {
+                Gio.File.new_for_path(path).delete(null);
+            } catch {
+                // Already gone, or never had a preview.
+            }
         }
+    }
+
+    // ── Previews ───────────────────────────────────────────────────────
+
+    _queuePreview(name, bytes) {
+        this._previewQueue.push({name, bytes});
+        this._nextPreview();
+    }
+
+    /** Makes one preview at a time; decoding runs off the main thread. */
+    _nextPreview() {
+        if (this._previewBusy || this._previewQueue.length === 0)
+            return;
+        const {name, bytes} = this._previewQueue.shift();
+        if (!this._items.some(i => i.image === name)) {
+            this._nextPreview();
+            return;
+        }
+        this._previewBusy = true;
+        const done = () => {
+            this._previewBusy = false;
+            this._nextPreview();
+        };
+        let stream;
+        try {
+            stream = bytes
+                ? Gio.MemoryInputStream.new_from_bytes(bytes)
+                : Gio.File.new_for_path(GLib.build_filenamev([this._imagesDir, name])).read(null);
+        } catch {
+            done();
+            return;
+        }
+        GdkPixbuf.Pixbuf.new_from_stream_at_scale_async(stream, PREVIEW_WIDTH, -1, true, this._cancellable,
+            (_s, res) => {
+                let data;
+                try {
+                    const pixbuf = GdkPixbuf.Pixbuf.new_from_stream_finish(res);
+                    [, data] = pixbuf.save_to_bufferv('png', ['compression'], ['3']);
+                } catch (e) {
+                    if (!e.matches?.(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED)) {
+                        console.warn(`Clipperino: an image preview could not be made (${e.message})`);
+                        done();
+                    }
+                    return;
+                } finally {
+                    stream.close_async(GLib.PRIORITY_DEFAULT, null, null);
+                }
+                this._writePreview(name, data, done);
+            });
+    }
+
+    _writePreview(name, data, done) {
+        const file = Gio.File.new_for_path(this._previewPathFor(name));
+        file.replace_contents_bytes_async(new GLib.Bytes(data), null, false, FILE_FLAGS, this._cancellable,
+            (f, res) => {
+                try {
+                    f.replace_contents_finish(res);
+                } catch (e) {
+                    if (!e.matches?.(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED)) {
+                        console.warn(`Clipperino: an image preview could not be saved (${e.message})`);
+                        done();
+                    }
+                    return;
+                }
+                const users = this._items.filter(i => i.image === name);
+                if (users.length === 0) {
+                    // Deleted while the preview was being made.
+                    try {
+                        f.delete(null);
+                    } catch {}
+                } else {
+                    users.forEach(i => (i.preview = true));
+                    this.emit('preview-ready');
+                }
+                done();
+            });
     }
 
     _changed() {
@@ -224,8 +329,11 @@ export const ClipStore = GObject.registerClass({
             const item = sanitize(raw);
             if (!item)
                 continue;
-            if (item.kind === 'image' && !GLib.file_test(this.imagePath(item), GLib.FileTest.EXISTS))
-                continue;
+            if (item.kind === 'image') {
+                if (!GLib.file_test(this.imagePath(item), GLib.FileTest.EXISTS))
+                    continue;
+                item.preview = GLib.file_test(this._previewPathFor(item.image), GLib.FileTest.EXISTS);
+            }
             item.id = this._nextId++;
             decorate(item);
             this._items.push(item);
@@ -236,7 +344,7 @@ export const ClipStore = GObject.registerClass({
         const items = this._items.map(({kind, text, image, width, height, hash, time, pinned}) =>
             ({kind, text, image, width, height, hash, time, pinned}));
         const json = new TextEncoder().encode(JSON.stringify({version: FORMAT_VERSION, items}));
-        const flags = Gio.FileCreateFlags.PRIVATE | Gio.FileCreateFlags.REPLACE_DESTINATION;
+        const flags = FILE_FLAGS;
         const fail = e => console.warn(`Clipperino: history could not be saved (${e.message})`);
         if (sync) {
             try {
@@ -257,6 +365,8 @@ export const ClipStore = GObject.registerClass({
     }
 
     destroy() {
+        this._cancellable.cancel();
+        this._previewQueue = [];
         this._commitTrash();
         if (this._saveId) {
             GLib.source_remove(this._saveId);
@@ -266,6 +376,10 @@ export const ClipStore = GObject.registerClass({
         this._items = [];
     }
 });
+
+function needsPreview(item) {
+    return item.width > PREVIEW_WIDTH;
+}
 
 function sha256(text) {
     return GLib.compute_checksum_for_string(GLib.ChecksumType.SHA256, text, -1);

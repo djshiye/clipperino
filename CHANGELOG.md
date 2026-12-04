@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.0.2 (2026-12-04)
+
+- **The menu opens much faster.** It no longer rebuilds the whole list
+  every time it opens: the list is kept ready in the background, only the
+  rows you can see are built first, and the rest follow once the menu is
+  open.
+- **Image previews.** Large images such as screenshots get a small preview
+  for the menu, so they no longer have to be decoded at full size. Copying
+  or pasting an image still uses the original. Previews are made in the
+  background and stored privately next to the images.
+
 ## 2.0.1 (2026-12-02)
 
 - **Works on GNOME 51.** Clipperino 2.0.0 failed to start on GNOME 51
