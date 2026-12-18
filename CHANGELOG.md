@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.0.3 (2026-12-18)
+
+- **No more lag when the menu opens.** The menu used to show all 120
+  rows at once, and every frame of the opening animation paid for all of
+  them, even the ones far below the visible part. It now opens with the
+  first 20 and adds more as you scroll down, so it opens as quickly as the
+  system menus next to it. Arrow keys keep going past the first 20 too.
+- **Copying no longer rebuilds the list.** Rows are kept from one copy to
+  the next: a new copy adds one row at the top, and pinning, deleting or
+  searching reuses the rows already there. Typing a search is smoother too.
+
 ## 2.0.2 (2026-12-04)
 
 - **The menu opens much faster.** It no longer rebuilds the whole list

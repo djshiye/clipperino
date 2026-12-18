@@ -18,12 +18,13 @@ import {gettext as _, ngettext} from 'resource:///org/gnome/shell/extensions/ext
 import {daySection, matches, timeAgo} from './classify.js';
 
 const MAX_ROWS = 120;
-// Rows built right away when the list changes: enough to fill the visible
-// part of the menu. The rest are added in small batches once the menu has
-// finished opening, so opening never waits for the whole list.
-const FIRST_ROWS = 12;
-const MORE_ROWS = 12;
-const MORE_DELAY_MS = 220;
+// Every row on show costs time in each frame of the opening animation, even
+// the ones scrolled out of view, so the menu opens with a page of rows and
+// adds the next page as you scroll near the end. Rows are kept from one
+// change to the next: a copy makes one new row instead of a new list.
+const PAGE_ROWS = 20;
+// Start adding the next page this far (in pixels) before the end.
+const PAGE_AHEAD_PX = 600;
 // History changes while the menu is closed are rebuilt shortly afterwards,
 // so the menu is ready before it is opened.
 const PRERENDER_DELAY_MS = 400;
@@ -76,6 +77,12 @@ function whenLabel(time) {
     return dt.format('%e %b').trim();
 }
 
+/** Whether whenLabel() gives a time that changes by the minute. */
+function isRelative(time) {
+    const unit = timeAgo(time)?.unit;
+    return unit === 'now' || unit === 'min';
+}
+
 /** Changes at midnight, when "Today" and "Yesterday" headers move. */
 function dayKey() {
     return GLib.DateTime.new_now_local().format('%F');
@@ -110,7 +117,11 @@ class ClipRow extends PopupMenu.PopupBaseMenuItem {
     _init(item, store, callbacks) {
         super._init({style_class: `clipperino-row clipperino-row-${item.kind}`});
         this.item = item;
+        this._store = store;
         this._callbacks = callbacks;
+        this._pinned = item.pinned;
+        this._time = item.time;
+        this._previewPath = null;
         this.accessible_name = item.kind === 'image' ? _('Image') : item.title;
 
         this._pin = this._makeButton('view-pin-symbolic',
@@ -149,7 +160,8 @@ class ClipRow extends PopupMenu.PopupBaseMenuItem {
         text.add_child(label(item.title, `clipperino-title${mono}`));
         if (item.snippet)
             text.add_child(label(item.snippet, `clipperino-snippet${mono}`));
-        text.add_child(this._caption = label(caption(item), 'clipperino-caption'));
+        text.add_child(this._caption = label('', 'clipperino-caption'));
+        this.refreshCaption();
         this.add_child(text);
         this.add_child(this._buttonBox());
     }
@@ -161,25 +173,59 @@ class ClipRow extends PopupMenu.PopupBaseMenuItem {
             x_expand: true,
             style_class: 'clipperino-image-box',
         });
-        const uri = GLib.filename_to_uri(store.previewPath(item), null);
-        box.add_child(new St.Bin({
+        box.add_child(this._card = new St.Bin({
             style_class: 'clipperino-image-card',
-            style: `background-image: url("${uri}");`,
             x_expand: true,
         }));
+        this._syncCard();
         const meta = new St.BoxLayout({style_class: 'clipperino-image-meta', x_expand: true});
         meta.add_child(new St.Icon({icon_name: 'image-x-generic-symbolic', style_class: 'clipperino-meta-icon'}));
-        meta.add_child(this._caption = label(caption(item), 'clipperino-caption', {
+        meta.add_child(this._caption = label('', 'clipperino-caption', {
             x_expand: true, y_align: Clutter.ActorAlign.CENTER,
         }));
+        this.refreshCaption();
         meta.add_child(this._buttonBox());
         box.add_child(meta);
         this.add_child(box);
     }
 
+    _syncCard() {
+        const path = this._store.previewPath(this.item);
+        if (path === this._previewPath)
+            return;
+        this._previewPath = path;
+        this._card.style = `background-image: url("${GLib.filename_to_uri(path, null)}");`;
+    }
+
+    /** Catches up with a pin, a new copy time or a finished preview. */
+    update() {
+        const item = this.item;
+        if (item.pinned !== this._pinned) {
+            this._pinned = item.pinned;
+            this._pin.accessible_name = item.pinned ? _('Unpin') : _('Pin');
+            if (item.pinned)
+                this._pin.add_style_class_name('pinned');
+            else
+                this._pin.remove_style_class_name('pinned');
+            this._syncButtons();
+        }
+        if (item.time !== this._time) {
+            this._time = item.time;
+            this.refreshCaption();
+        }
+        if (this._card)
+            this._syncCard();
+    }
+
+    /** True while the caption counts minutes ("5 min ago") and goes stale. */
+    get relative() {
+        return this._relative;
+    }
+
     /** Refreshes "5 min ago" without rebuilding the row. */
     refreshCaption() {
         const text = caption(this.item);
+        this._relative = isRelative(this.item.time);
         if (this._caption.text !== text)
             this._caption.text = text;
     }
@@ -290,8 +336,16 @@ class ClipIndicator extends PanelMenu.Button {
         this._pendingPaste = false;
         this._confirmId = 0;
         this._focusLaterId = 0;
-        this._moreId = 0;
-        this._pendingMore = null;
+        this._items = [];
+        this._shown = 0;
+        this._rows = new Map();
+        this._headers = new Map();
+        this._rowCallbacks = {
+            pin: item => this._store.togglePin(item),
+            remove: item => this._removeAndRefocus(item),
+            type: ch => this._typeIntoSearch(ch),
+            focus: row => ensureActorVisibleInScrollView(this._scroll, row),
+        };
         this._prerenderId = 0;
         this._keepItem = null;
         this._quiet = false;
@@ -403,6 +457,7 @@ class ClipIndicator extends PanelMenu.Button {
             overlay_scrollbars: true,
             child: this._section.actor,
         });
+        this._scroll.vadjustment.connect('notify::value', () => this._maybeShowMore());
         const holder = new PopupMenu.PopupMenuSection();
         holder.actor.add_child(this._scroll);
         this.menu.addMenuItem(holder);
@@ -602,102 +657,121 @@ class ClipIndicator extends PanelMenu.Button {
 
     _render() {
         this._dirty = false;
-        this._renderedDay = dayKey();
-        this._cancelMore();
+        const day = dayKey();
+        const newDay = day !== this._renderedDay;
+        this._renderedDay = day;
         this._syncCounts();
         this._syncUndo();
         const hadFocus = global.stage.get_key_focus();
         const focusedItem = hadFocus instanceof ClipRow ? hadFocus.item : null;
         const keepItem = this._keepItem;
         this._keepItem = null;
-        this._section.removeAll();
 
-        const items = this._visibleItems().slice(0, MAX_ROWS);
-        // Build at least up to the row that has (or will get) focus.
-        const first = Math.max(FIRST_ROWS,
-            items.indexOf(focusedItem) + 1, items.indexOf(keepItem) + 1);
-        const state = {
-            items,
-            now: Date.now(),
-            lastSection: null,
-            callbacks: {
-                pin: item => this._store.togglePin(item),
-                remove: item => this._removeAndRefocus(item),
-                type: ch => this._typeIntoSearch(ch),
-                focus: row => ensureActorVisibleInScrollView(this._scroll, row),
-            },
-        };
-        const refocus = this._addRows(state, 0, first, focusedItem);
-        if (first < items.length)
-            this._scheduleMore(state, first);
-        this._scroll.visible = items.length > 0;
-        this._showEmpty(items.length === 0);
+        // Rows of deleted entries go; every other row is kept and caught up.
+        const alive = new Set(this._store.items);
+        for (const [item, row] of this._rows) {
+            if (!alive.has(item)) {
+                this._rows.delete(item);
+                row.destroy();
+            } else {
+                row.update();
+                if (newDay)
+                    row.refreshCaption();
+            }
+        }
+
+        this._items = this._visibleItems().slice(0, MAX_ROWS);
+        // Show at least up to the row that has (or will get) focus.
+        this._shown = Math.max(PAGE_ROWS,
+            this._items.indexOf(focusedItem) + 1, this._items.indexOf(keepItem) + 1);
+        this._place();
+        this._scroll.visible = this._items.length > 0;
+        this._showEmpty(this._items.length === 0);
+        if (!this.menu.isOpen) {
+            // Style and lay out new rows now, so opening does not have to.
+            this._measure();
+            return;
+        }
         // While opening, the shell records the current focus to restore on
         // close; focusing our entry then would trap the keyboard afterwards.
-        if (!this.menu.isOpen || this._focusLaterId)
+        if (this._focusLaterId)
             return;
-        if (refocus)
+        const refocus = this._rows.get(focusedItem);
+        if (refocus?.visible)
             refocus.grab_key_focus();
         else if (focusedItem || !hadFocus || !this.menu.actor.contains(hadFocus))
             this._search.grab_key_focus();
     }
 
-    /** Adds rows `from` to `to`; returns the row for `wanted`, if built. */
-    _addRows(state, from, to, wanted = null) {
-        let found = null;
-        for (const item of state.items.slice(from, to)) {
-            const section = item.pinned ? 'pinned' : daySection(item.time, state.now);
-            if (section !== state.lastSection) {
-                const header = new PopupMenu.PopupBaseMenuItem({
-                    reactive: false, can_focus: false, style_class: 'clipperino-section',
-                });
-                header.add_child(new St.Label({text: SECTION_TITLES[section]()}));
-                this._section.addMenuItem(header);
-                state.lastSection = section;
-            }
-            const row = new ClipRow(item, this._store, state.callbacks);
-            row.connect('activate', (_row, event) => {
-                const shift = event && (event.get_state() & Clutter.ModifierType.SHIFT_MASK) !== 0;
-                this._choose(item, shift);
-                this.menu.close();
-            });
-            this._section.addMenuItem(row);
-            if (item === wanted)
-                found = row;
-        }
-        return found;
-    }
-
-    /** Adds the remaining rows a few at a time, between frames. */
-    _scheduleMore(state, from) {
-        // Rows nobody can see yet cost time when the menu first appears:
-        // while closed, wait until it opens.
-        if (!this.menu.isOpen) {
-            this._pendingMore = {state, from};
-            return;
-        }
-        const step = () => {
-            const to = from + MORE_ROWS;
-            this._addRows(state, from, to);
-            from = to;
-            if (from < state.items.length)
-                return GLib.SOURCE_CONTINUE;
-            this._moreId = 0;
-            return GLib.SOURCE_REMOVE;
-        };
-        // Let the opening animation finish first.
-        this._moreId = GLib.timeout_add(GLib.PRIORITY_LOW, MORE_DELAY_MS, () => {
-            this._moreId = GLib.idle_add(GLib.PRIORITY_LOW, step);
-            return GLib.SOURCE_REMOVE;
+    _ensureRow(item) {
+        let row = this._rows.get(item);
+        if (row)
+            return row;
+        row = new ClipRow(item, this._store, this._rowCallbacks);
+        row.connect('activate', (_row, event) => {
+            const shift = event && (event.get_state() & Clutter.ModifierType.SHIFT_MASK) !== 0;
+            this._choose(item, shift);
+            this.menu.close();
         });
+        row.hide();
+        this._section.addMenuItem(row);
+        this._rows.set(item, row);
+        return row;
     }
 
-    _cancelMore() {
-        this._pendingMore = null;
-        if (this._moreId) {
-            GLib.source_remove(this._moreId);
-            this._moreId = 0;
+    _header(section) {
+        let header = this._headers.get(section);
+        if (!header) {
+            header = new PopupMenu.PopupBaseMenuItem({
+                reactive: false, can_focus: false, style_class: 'clipperino-section',
+            });
+            header.add_child(new St.Label({text: SECTION_TITLES[section]()}));
+            this._section.addMenuItem(header);
+            this._headers.set(section, header);
         }
+        return header;
+    }
+
+    /** Shows the first `_shown` rows in order under their day headers; hides the rest. */
+    _place() {
+        const box = this._section.box;
+        const now = Date.now();
+        let pos = 0;
+        let lastSection = null;
+        const put = actor => {
+            if (box.get_child_at_index(pos) !== actor)
+                box.set_child_at_index(actor, pos);
+            actor.show();
+            pos++;
+        };
+        for (const item of this._items.slice(0, this._shown)) {
+            const section = item.pinned ? 'pinned' : daySection(item.time, now);
+            if (section !== lastSection) {
+                put(this._header(section).actor);
+                lastSection = section;
+            }
+            put(this._ensureRow(item).actor);
+        }
+        const children = box.get_children();
+        for (let i = pos; i < children.length; i++)
+            children[i].hide();
+    }
+
+    /** Adds the next page of rows when the list is scrolled near its end. */
+    _maybeShowMore() {
+        const adj = this._scroll.vadjustment;
+        if (this._shown >= this._items.length ||
+            adj.value + adj.page_size < adj.upper - PAGE_AHEAD_PX)
+            return;
+        this._shown += PAGE_ROWS;
+        this._place();
+    }
+
+    /** Asks the closed menu for its size, which styles and lays out new rows. */
+    _measure() {
+        const box = this.menu.box;
+        const [, width] = box.get_preferred_width(-1);
+        box.get_preferred_height(width);
     }
 
     _showEmpty(empty) {
@@ -721,14 +795,14 @@ class ClipIndicator extends PanelMenu.Button {
     }
 
     _removeAndRefocus(item) {
-        const rows = this._section._getMenuItems().filter(r => r instanceof ClipRow);
+        const rows = this._shownRows();
         const index = rows.findIndex(r => r.item === item);
         const next = rows[index + 1]?.item ?? rows[index - 1]?.item ?? null;
         this._keepItem = next;
         this._store.remove(item);
         this._keepItem = null;
-        const row = this._section._getMenuItems().find(r => r instanceof ClipRow && r.item === next);
-        if (row)
+        const row = this._rows.get(next);
+        if (row?.visible)
             row.grab_key_focus();
         else
             this._search.grab_key_focus();
@@ -744,8 +818,13 @@ class ClipIndicator extends PanelMenu.Button {
         this._search.clutter_text.set_selection_bound(-1);
     }
 
+    /** The rows on show, top to bottom. */
+    _shownRows() {
+        return this._section._getMenuItems().filter(r => r instanceof ClipRow && r.visible);
+    }
+
     _firstRow() {
-        return this._section._getMenuItems().find(r => r instanceof ClipRow) ?? null;
+        return this._shownRows()[0] ?? null;
     }
 
     _onSearchKey(event) {
@@ -779,7 +858,7 @@ class ClipIndicator extends PanelMenu.Button {
             return Clutter.EVENT_STOP;
         }
         if ((state & Clutter.ModifierType.CONTROL_MASK) && digit >= 0 && digit < 9) {
-            const row = this._section._getMenuItems().filter(r => r instanceof ClipRow)[digit];
+            const row = this._shownRows()[digit];
             if (row)
                 row.activate(event);
             return Clutter.EVENT_STOP;
@@ -825,16 +904,16 @@ class ClipIndicator extends PanelMenu.Button {
             } else if (this._dirty || searched || this._renderedDay !== dayKey()) {
                 this._render();
             } else {
-                // The list is already built: only refresh "5 min ago".
+                // The list is ready: only refresh captions like "5 min ago".
                 this._syncUndo();
-                for (const row of this._section._getMenuItems()) {
-                    if (row instanceof ClipRow)
+                for (const row of this._rows.values()) {
+                    if (row.relative)
                         row.refreshCaption();
                 }
-                if (this._pendingMore) {
-                    const {state, from} = this._pendingMore;
-                    this._pendingMore = null;
-                    this._scheduleMore(state, from);
+                // Open with one page again if the list was scrolled further.
+                if (this._shown > PAGE_ROWS) {
+                    this._shown = PAGE_ROWS;
+                    this._place();
                 }
             }
             this._scroll.vadjustment.value = 0;
@@ -866,7 +945,6 @@ class ClipIndicator extends PanelMenu.Button {
             GLib.source_remove(this._focusLaterId);
         if (this._prerenderId)
             GLib.source_remove(this._prerenderId);
-        this._cancelMore();
         this._resetClear();
         super.destroy();
     }
