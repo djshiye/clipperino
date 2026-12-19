@@ -71,7 +71,11 @@ jobs:
           cp /srv/site/apt/Release /tmp/Release.copy
           grep -qx 'Origin: Clipperino' /tmp/Release.copy
           install -Dm644 "$GITHUB_WORKSPACE/packaging/deb/clipperino.pref" /etc/apt/preferences.d/clipperino.pref
-          apt-cache policy clipperino | grep -E '^ +500 file:/srv/site/apt'
+          # The pin's catch-all line gives the repository itself -1, so read the version's own
+          # priority: this release is the candidate, at 500.
+          apt-cache policy clipperino | tee policy.txt
+          grep -qx "  Candidate: ${TAG#v}-1" policy.txt
+          grep -qE "^ +${TAG#v}-1 500$" policy.txt
           ls -l /tmp/clipperino_*.deb
 
   pacman:
