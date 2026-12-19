@@ -1,0 +1,18 @@
+Package: clipperino
+Version: @VERSION@
+Architecture: all
+Maintainer: Dino Klisura <115914552+djshiye@users.noreply.github.com>
+Installed-Size: @SIZE@
+Depends: gnome-shell (>= 51~), libglib2.0-bin, hicolor-icon-theme
+Replaces: elite (<< 0.2.0~)
+Breaks: elite (<< 0.2.0~)
+Section: gnome
+Priority: optional
+Homepage: https://github.com/djshiye/clipperino
+Description: Clipboard history built into GNOME Shell
+ Clipperino keeps a history of the text, links, images and files you copy
+ and pastes any of them back into the app you are using. It is a GNOME Shell
+ extension: it lives in the top bar, opens with Super+Shift+V and reads the
+ clipboard from inside the shell, so there is no permission dialog, no
+ "screen is being shared" indicator and no background app. Log out and back
+ in once after installing, then turn it on in the Extensions app.

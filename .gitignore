@@ -9,3 +9,7 @@ gschemas.compiled
 
 # Editors
 .vscode/
+*.deb
+*.pkg.tar.*
+/build/
+__pycache__/

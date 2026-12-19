@@ -1,5 +1,21 @@
 # Changelog
 
+## 2.1.0 (2026-12-19)
+
+- **Ubuntu and Arch Linux.** Clipperino now comes as a `.deb` (Ubuntu 26.10
+  and newer) and an Arch package as well as the Fedora RPM, each from a
+  signed repository, so your normal system update keeps it current. How to
+  install: [docs/INSTALL.md](docs/INSTALL.md).
+- **Packages are signed on the maintainer's own PC.** Releases are built on
+  GitHub without any signing key; the packages and the repository indexes
+  are signed afterwards on the maintainer's computer, with the same key as
+  before (fingerprint `D49A 3081 6825 7FDB F9D5 AE14 BD1A C1C6 F56A 7252`).
+  Your existing dnf repository address and key keep working. See
+  [docs/SIGNING.md](docs/SIGNING.md).
+- **GNOME 51 or newer.** GNOME 50 is no longer supported.
+- **Works with Elite.** Elite 0.2.0 and later installs this package instead
+  of carrying its own copy. The app icon is now installed with the package.
+
 ## 2.0.3 (2026-12-18)
 
 - **No more lag when the menu opens.** The menu used to show all 120

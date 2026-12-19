@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f4f2ff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0c0a1b" media="(prefers-color-scheme: dark)">
+<title>Clipperino</title>
+<meta name="description" content="Clipboard history built into GNOME Shell. Press Super+Shift+V to search and paste anything you copied. For Fedora, Ubuntu, Debian and Arch Linux.">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="sky" aria-hidden="true"></div>
+
+<a class="skip" href="#install">Skip to install</a>
+
+<header class="bar">
+  <nav class="glass bar-inner" aria-label="Main">
+    <a class="brand" href="#top"><img src="icon.svg" alt="" width="28" height="28"><span>Clipperino</span></a>
+    <div class="links">
+      <a href="#features">Features</a>
+      <a href="#screenshots">Screenshots</a>
+      <a href="#install">Install</a>
+      <a class="gh" href="https://github.com/djshiye/clipperino" aria-label="Clipperino on GitHub">
+        <svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+        <span>GitHub</span>
+      </a>
+    </div>
+  </nav>
+</header>
+
+<main id="top">
+
+<section class="hero wrap">
+  <img class="hero-icon" src="icon.svg" alt="" width="96" height="96">
+  <h1>Copy anything.<br><span class="shine">Press Super Shift V. Pick it.</span></h1>
+  <p class="lede">Clipboard history built into GNOME Shell. Search and paste text, links, images and files you copied,
+    with no permission dialog and no sharing indicator.</p>
+  <div class="cta">
+    <a class="btn primary" href="#install">Install</a>
+    <a class="btn" href="https://github.com/djshiye/clipperino">View on GitHub</a>
+  </div>
+  <ul class="chips" aria-label="Works on">
+    <li>Fedora</li>
+    <li>Ubuntu and Debian</li>
+    <li>Arch Linux</li>
+    <li>GNOME 51 and newer</li>
+  </ul>
+  <p class="meta">Version @VERSION@ &middot; Free and open source (MIT)</p>
+</section>
+
+<section id="screenshots" class="wrap shots" aria-label="Screenshots">
+  <figure class="glass frame">
+    <img src="screenshots/history.png" alt="The Clipperino history menu in the GNOME top bar" width="560" height="400" loading="lazy">
+    <figcaption>The history</figcaption>
+  </figure>
+  <figure class="glass frame">
+    <img src="screenshots/preferences.png" alt="Clipperino settings in GNOME's Extensions app" width="640" height="720" loading="lazy">
+    <figcaption>Settings</figcaption>
+  </figure>
+</section>
+
+<section id="features" class="wrap section">
+  <h2>Small, quick and private</h2>
+  <p class="sub">Clipperino lives inside GNOME Shell, which already owns the clipboard.</p>
+  <div class="cards">
+    <article class="glass card">
+      <div class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="6" y="4" width="12" height="17" rx="2"/><path d="M9 4h6v3H9z"/></svg></div>
+      <h3>Paste anything you copied</h3>
+      <p>Text, links, images and files, searchable, with filters and a preview. Press Enter to paste into the app you were using.</p>
+    </article>
+    <article class="glass card">
+      <div class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 4.5-3.2 7.8-8 9-4.8-1.2-8-4.5-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg></div>
+      <h3>No permission dialog</h3>
+      <p>No "screen is being shared" indicator and no background app. History stays on your PC, and copies marked secret by password managers are never read.</p>
+    </article>
+    <article class="glass card">
+      <div class="ico" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 6h18M3 12h12M3 18h7"/></svg></div>
+      <h3>Pin, pause and undo</h3>
+      <p>Pin what you need again, pause recording at any time, and undo a delete or clear.</p>
+    </article>
+  </div>
+</section>
+
+<section id="install" class="wrap section">
+  <h2>Install</h2>
+  <p class="sub">Pick your Linux. Each one installs the same extension, and from then on your normal system update brings new versions.
+    The commands check the signing key's fingerprint and refuse any other key.</p>
+  <div class="install">
+    <article class="glass os">
+      <h3>Fedora</h3>
+      <p>Updates: <code>sudo dnf upgrade</code></p>
+<pre><code>k=$(mktemp) &amp;&amp; curl -fsSLo "$k" https://djshiye.github.io/clipperino/RPM-GPG-KEY-clipperino &amp;&amp;
+{ [ "$(gpg --show-keys --with-colons "$k" | awk -F: '$1 == "pub" { getline; print $10 }')" = D49A308168257FDBF9D5AE14BD1AC1C6F56A7252 ] || { echo "Stopped: not the Clipperino key."; false; }; } &amp;&amp;
+sudo install -Dm644 "$k" /etc/pki/rpm-gpg/RPM-GPG-KEY-djshiye-clipperino &amp;&amp; sudo rpm --import "$k" &amp;&amp;
+printf '[clipperino-setup]\nname=Clipperino\nbaseurl=https://djshiye.github.io/clipperino/rpm/\nincludepkgs=clipperino\ngpgcheck=1\nrepo_gpgcheck=1\ngpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-djshiye-clipperino\nmetadata_expire=1h\n' | sudo tee /etc/yum.repos.d/clipperino-setup.repo &gt;/dev/null &amp;&amp;
+sudo dnf install clipperino
+sudo rm -f /etc/yum.repos.d/clipperino-setup.repo</code></pre>
+    </article>
+    <article class="glass os">
+      <h3>Ubuntu and Debian</h3>
+      <p>Updates: <code>sudo apt update &amp;&amp; sudo apt upgrade</code></p>
+<pre><code>k=$(mktemp) &amp;&amp; wget -qO "$k" https://djshiye.github.io/clipperino/RPM-GPG-KEY-clipperino &amp;&amp;
+{ [ "$(gpg --show-keys --with-colons "$k" | awk -F: '$1 == "pub" { getline; print $10 }')" = D49A308168257FDBF9D5AE14BD1AC1C6F56A7252 ] || { echo "Stopped: not the Clipperino key."; false; }; } &amp;&amp;
+sudo install -Dm644 "$k" /usr/share/keyrings/clipperino.asc &amp;&amp;
+printf 'Types: deb\nURIs: https://djshiye.github.io/clipperino/apt/\nSuites: ./\nSigned-By: /usr/share/keyrings/clipperino.asc\n' | sudo tee /etc/apt/sources.list.d/clipperino-setup.sources &gt;/dev/null &amp;&amp;
+sudo apt update &amp;&amp; sudo apt install clipperino
+sudo rm -f /etc/apt/sources.list.d/clipperino-setup.sources</code></pre>
+    </article>
+    <article class="glass os">
+      <h3>Arch Linux</h3>
+      <p>Updates: <code>sudo pacman -Syu</code></p>
+<pre><code>k=$(mktemp) &amp;&amp; curl -fsSLo "$k" https://djshiye.github.io/clipperino/RPM-GPG-KEY-clipperino &amp;&amp;
+{ [ "$(gpg --show-keys --with-colons "$k" | awk -F: '$1 == "pub" { getline; print $10 }')" = D49A308168257FDBF9D5AE14BD1AC1C6F56A7252 ] || { echo "Stopped: not the Clipperino key."; false; }; } &amp;&amp;
+sudo pacman-key --add "$k" &amp;&amp;
+sudo pacman-key --lsign-key D49A308168257FDBF9D5AE14BD1AC1C6F56A7252 &amp;&amp;
+{ grep -q '^\[clipperino\]' /etc/pacman.conf || printf '\n[clipperino]\nSigLevel = Required DatabaseRequired\nServer = https://djshiye.github.io/clipperino/arch\n' | sudo tee -a /etc/pacman.conf &gt;/dev/null; } &amp;&amp;
+sudo pacman -Syu clipperino</code></pre>
+    </article>
+  </div>
+  <ol class="glass steps">
+    <li>Log out and back in once.</li>
+    <li>Switch Clipperino on in the <b>Extensions</b> app, or run <code>gnome-extensions enable clipperino@djshiye.github.io</code>.</li>
+    <li>Press <kbd>Super</kbd> <kbd>Shift</kbd> <kbd>V</kbd>.</li>
+  </ol>
+  <p class="note">Every package and repository index is signed with the maintainer's own OpenPGP key,
+    fingerprint <code>D49A 3081 6825 7FDB F9D5 AE14 BD1A C1C6 F56A 7252</code>.
+    More on <a href="https://github.com/djshiye/clipperino/blob/main/docs/INSTALL.md">installing, updating and removing</a>
+    and on <a href="https://github.com/djshiye/clipperino/blob/main/docs/SIGNING.md">how the signing works</a>.</p>
+</section>
+
+</main>
+
+<footer class="wrap">
+  <p>Clipperino @VERSION@ &middot; <a href="https://github.com/djshiye/clipperino">Source on GitHub</a> &middot;
+    <a href="https://github.com/djshiye/clipperino/releases">Releases</a> &middot;
+    <a href="https://github.com/djshiye/clipperino/blob/main/docs/INSTALL.md">Docs</a></p>
+</footer>
+
+</body>
+</html>
