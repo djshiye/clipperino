@@ -1,0 +1,10 @@
+# Only the clipperino package is ever taken from the Clipperino repository, whatever else
+# appears there. The pin names the repository by the Origin in its signed index, so it never
+# touches other repositories on the same website (djshiye.github.io).
+Package: *
+Pin: release o=Clipperino
+Pin-Priority: -1
+
+Package: clipperino
+Pin: release o=Clipperino
+Pin-Priority: 500

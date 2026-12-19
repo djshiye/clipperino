@@ -1,0 +1,17 @@
+# The repository file for `dnf config-manager addrepo --from-repofile=...`, served at
+# https://djshiye.github.io/clipperino/clipperino.repo. It is what Clipperino has always
+# served there, so existing instructions keep working. It takes the signing key from the
+# website, so dnf asks once to trust it: check the fingerprint
+# D49A 3081 6825 7FDB F9D5 AE14 BD1A C1C6 F56A 7252 (docs/INSTALL.md has a way that checks it for you).
+# Installing the clipperino package replaces this file with packaging/clipperino.repo, which
+# uses the key file the package installs and never fetches a key from the web.
+[clipperino]
+name=Clipperino
+baseurl=https://djshiye.github.io/clipperino/rpm/
+enabled=1
+includepkgs=clipperino
+gpgcheck=1
+repo_gpgcheck=1
+gpgkey=https://djshiye.github.io/clipperino/RPM-GPG-KEY-djshiye
+metadata_expire=1h
+skip_if_unavailable=True

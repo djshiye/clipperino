@@ -1,0 +1,30 @@
+#!/bin/sh
+set -e
+if [ "$1" = configure ]; then
+    # The apt source that `apt upgrade` updates from, and the pin that lets only clipperino
+    # through. They are not conffiles: `apt remove` keeps conffiles but deletes the key they
+    # name, and every later `apt update` would then fail. The rules are:
+    #  - a file with the same entries as ours (comments aside, such as the one made by hand
+    #    from the install instructions before the first install) is kept up to date with ours;
+    #  - a file you changed (or turned off with "Enabled: no") is left as you made it;
+    #  - a missing file is only put back at the first install or where `apt remove` took it
+    #    away: a file you deleted yourself stays deleted.
+    removed_mark=/var/lib/clipperino/apt-entry-removed
+    entries() { sed -e 's/[[:space:]]*$//' -e '/^#/d' -e '/^$/d' "$1"; }
+    for pair in sources.list.d/clipperino.sources preferences.d/clipperino.pref; do
+        f="/etc/apt/$pair"
+        new="/usr/share/clipperino/apt/${pair#*/}"
+        if [ -L "$f" ] || { [ -e "$f" ] && ! [ -f "$f" ]; }; then
+            :                                   # something unusual there: not ours to touch
+        elif [ -f "$f" ]; then
+            if [ "$(entries "$f")" = "$(entries "$new")" ] && ! cmp -s "$f" "$new"; then
+                install -m644 "$new" "$f"
+            fi
+        elif [ -z "${2:-}" ] || [ -e "$removed_mark" ]; then
+            install -Dm644 "$new" "$f"
+        fi
+    done
+    rm -f "$removed_mark"
+    rmdir /var/lib/clipperino 2>/dev/null || :
+fi
+exit 0

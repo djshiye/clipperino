@@ -4,8 +4,10 @@
 
 <p align="center">
   <a href="https://github.com/djshiye/clipperino/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/djshiye/clipperino?style=flat-square&color=3584e4&label=release"></a>
-  <img alt="GNOME 50" src="https://img.shields.io/badge/GNOME-50-4a86cf?style=flat-square&logo=gnome&logoColor=white">
-  <img alt="Fedora" src="https://img.shields.io/badge/Fedora-44%2B-51a2da?style=flat-square&logo=fedora&logoColor=white">
+  <img alt="GNOME 51" src="https://img.shields.io/badge/GNOME-51-4a86cf?style=flat-square&logo=gnome&logoColor=white">
+  <img alt="Fedora" src="https://img.shields.io/badge/Fedora-45%2B-51a2da?style=flat-square&logo=fedora&logoColor=white">
+  <img alt="Ubuntu" src="https://img.shields.io/badge/Ubuntu-26.10%2B-e95420?style=flat-square&logo=ubuntu&logoColor=white">
+  <img alt="Arch Linux" src="https://img.shields.io/badge/Arch-Linux-1793d1?style=flat-square&logo=archlinux&logoColor=white">
   <img alt="MIT license" src="https://img.shields.io/badge/license-MIT-613583?style=flat-square">
 </p>
 
@@ -58,7 +60,11 @@ sudo dnf config-manager addrepo --from-repofile=https://djshiye.github.io/clippe
 sudo dnf install clipperino
 ```
 
-**Any other distribution with GNOME 50:** download `clipperino@djshiye.github.io.shell-extension.zip` from the [latest release](https://github.com/djshiye/clipperino/releases/latest), then run:
+dnf asks once to trust the signing key: check that its fingerprint is `D49A 3081 6825 7FDB F9D5 AE14 BD1A C1C6 F56A 7252`.
+
+**Ubuntu and Arch Linux**: [docs/INSTALL.md](docs/INSTALL.md) has the commands. They check the signing key's fingerprint before they trust it, and after that `apt upgrade` and `pacman -Syu` bring new versions. [How the signing works](docs/SIGNING.md).
+
+**Any other distribution with GNOME 51:** download `clipperino@djshiye.github.io.shell-extension.zip` from the [latest release](https://github.com/djshiye/clipperino/releases/latest), then run:
 
 ```bash
 gnome-extensions install clipperino@djshiye.github.io.shell-extension.zip
@@ -102,7 +108,9 @@ On GNOME with Wayland, a regular app can only watch the clipboard through the re
 ```
 extension/        the extension: entry point, settings window, stylesheet, lib/
 tests/            unit tests for the pure helpers (Node)
-build-aux/        RPM spec, zip packer, dnf repository tooling
+packaging/        RPM spec, .deb and Arch packaging, the repository signer
+pages/            the project page (djshiye.github.io/clipperino)
+build-aux/        zip packer for extensions.gnome.org
 ```
 
 ```bash
@@ -111,7 +119,7 @@ build-aux/pack.sh --install                           # build the zip and instal
 journalctl --user -f -o cat /usr/bin/gnome-shell      # watch for errors
 ```
 
-Pushing a `v*` tag builds the noarch RPM and the extension zip, signs the RPM, publishes a GitHub release and updates the signed dnf repository.
+Pushing a `v*` tag builds the RPM, the `.deb`, the Arch package and the extension zip on GitHub, and makes a draft release. GitHub never holds the signing key: the packages are signed afterwards on the maintainer's own PC with `packaging/clipperino-sign`, which publishes the release and the signed dnf, apt and pacman repositories. See [docs/SIGNING.md](docs/SIGNING.md).
 
 ## License
 

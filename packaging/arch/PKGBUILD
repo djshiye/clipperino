@@ -1,0 +1,25 @@
+# Clipperino for Arch Linux. Built by the Release workflow and served, signed with
+# Dino's own key, from the pacman repository at https://djshiye.github.io/clipperino/arch
+pkgname=clipperino
+pkgver=@VERSION@
+pkgrel=1
+pkgdesc="Clipboard history built into GNOME Shell"
+arch=('any')
+url="https://github.com/djshiye/clipperino"
+license=('MIT')
+# glib2 brings the pacman hook that compiles the schema installed in /usr/share/glib-2.0/schemas.
+depends=('gnome-shell>=51' 'glib2' 'hicolor-icon-theme')
+options=('!debug' '!strip')
+install=clipperino.install
+source=("$pkgname-$pkgver.tar.gz::$url/archive/v$pkgver/$pkgname-$pkgver.tar.gz")
+sha256sums=('@SHA256@')
+
+package() {
+    cd "$pkgname-$pkgver"
+    sh packaging/install-tree.sh "$PWD" "$pkgdir"
+    install -d "$pkgdir/usr/share/doc/$pkgname"
+    for f in README.md CHANGELOG.md docs/SIGNING.md; do
+        if [ -f "$f" ]; then install -m644 "$f" "$pkgdir/usr/share/doc/$pkgname/"; fi
+    done
+    install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}
