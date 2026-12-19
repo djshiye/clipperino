@@ -76,7 +76,7 @@ jobs:
     container: fedora:45@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c  # pinned; bump on purpose
     steps:
       - name: Tools
-        run: dnf install -y --setopt=install_weak_deps=False rpm-build git gh glib2 python3 zip
+        run: dnf install -y --setopt=install_weak_deps=False rpm-build git gh glib2 python3 zip gnome-shell
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1 (first with SHA-256 repository support: v6.0.3)
 
@@ -104,7 +104,8 @@ jobs:
         run: bash packaging/rpm-install-test.sh out "$VER" "$GITHUB_REPOSITORY"
 
       # The bundle extensions.gnome.org takes, and the manual install for other distributions.
-      # gnome-shell is on this system now (the RPM needs it), and brings gnome-extensions.
+      # gnome-extensions comes with gnome-shell, installed by name in the first step: the install test
+      # removes Clipperino again, and dnf then takes away what only Clipperino needed.
       - name: Extension bundle
         run: |
           sh build-aux/pack.sh
