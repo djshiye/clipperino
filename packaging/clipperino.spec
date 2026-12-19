@@ -1,26 +1,45 @@
 %global uuid clipperino@djshiye.github.io
 %global schema org.gnome.shell.extensions.clipperino
+%global extdir %{_datadir}/gnome-shell/extensions/%{uuid}
+# Oldest GNOME Shell the package is installable on. Keep in step with "shell-version" in metadata.json.
+%global min_shell 51
+
+# The one source of truth for the version is "version-name" in the extension's metadata.json. It is read
+# here when the spec is parsed (rpmbuild and rpmspec run from the repository root, as the Release workflow
+# does); `--define "clipperino_version X"` overrides it. %%check refuses a package whose metadata.json differs.
+%{!?clipperino_version:%global clipperino_version %{lua:
+local f = assert(io.open("extension/metadata.json"), "run rpmbuild from the repository root")
+local v = f:read("*a"):match('"version%-name"%s*:%s*"([0-9.]+)"')
+f:close()
+assert(v, "no version-name in metadata.json")
+print(v)}}
 
 Name:           clipperino
-Version:        2.0.3
+Version:        %{clipperino_version}
 Release:        1%{?dist}
 Summary:        Clipboard history built into GNOME Shell
 
 License:        MIT
-URL:            https://github.com/djshiye/Clipperino
-Source0:        %{url}/releases/download/v%{version}/%{name}-%{version}.tar.gz
-# The public package signing key; CI exports it from the signing secret.
-Source1:        RPM-GPG-KEY-djshiye
+URL:            https://github.com/djshiye/clipperino
+# git archive of the repository, with the prefix clipperino-<version>/
+Source0:        %{name}-%{version}.tar.gz
 
 BuildArch:      noarch
+# glib-compile-schemas, for the schema check in %%check
 BuildRequires:  glib2
-BuildRequires:  nodejs
 
-Requires:       gnome-shell >= 50
+Requires:       gnome-shell >= %{min_shell}
+# glib2's file trigger compiles the schema installed below into gschemas.compiled
+Requires:       glib2
+# The package puts the app icon in hicolor
+Requires:       hicolor-icon-theme
 # Clipperino 1.x was a standalone GTK app that needed this for its tray icon.
 # The extension draws its own panel icon.
 Obsoletes:      clipped < 1.1.0
 Provides:       clipped = %{version}-%{release}
+# Elite below 0.2.0 carried its own copy of Clipperino's files; from 0.2.0 on it depends on this
+# package instead. Without this, dnf would stop with a file conflict.
+Conflicts:      elite < 0.2.0
 
 %description
 Clipperino keeps a history of the text, links, images and files you copy and
@@ -32,6 +51,9 @@ clipboard from inside the shell, so there is no permission dialog, no
 After installing, log out and back in once, then turn it on in the
 Extensions app or with: gnome-extensions enable %{uuid}
 
+The package also installs /etc/yum.repos.d/clipperino.repo and the key its packages are signed
+with, so `dnf upgrade` brings new versions.
+
 %prep
 %autosetup -n %{name}-%{version}
 
@@ -39,25 +61,27 @@ Extensions app or with: gnome-extensions enable %{uuid}
 # Nothing to build: the extension is JavaScript loaded by GNOME Shell.
 
 %install
-install -d %{buildroot}%{_datadir}/gnome-shell/extensions/%{uuid}
-cp -pr extension/metadata.json extension/extension.js extension/prefs.js \
-       extension/stylesheet.css extension/lib extension/icons \
-       %{buildroot}%{_datadir}/gnome-shell/extensions/%{uuid}/
-install -Dpm 0644 extension/schemas/%{schema}.gschema.xml \
-       %{buildroot}%{_datadir}/glib-2.0/schemas/%{schema}.gschema.xml
-# The DNF repository definition and its signing key, so the repository keeps itself configured.
-install -Dpm 0644 build-aux/%{name}.repo %{buildroot}%{_sysconfdir}/yum.repos.d/%{name}.repo
-install -Dpm 0644 %{SOURCE1} %{buildroot}%{_sysconfdir}/pki/rpm-gpg/RPM-GPG-KEY-djshiye-%{name}
+sh packaging/install-tree.sh "$PWD" %{buildroot}
+# Where `dnf upgrade` finds new versions, and the public key its packages are signed with.
+# The key keeps the file name earlier versions of this package gave it.
+install -Dpm 0644 packaging/%{name}.repo %{buildroot}%{_sysconfdir}/yum.repos.d/%{name}.repo
+install -Dpm 0644 packaging/RPM-GPG-KEY-%{name} %{buildroot}%{_sysconfdir}/pki/rpm-gpg/RPM-GPG-KEY-djshiye-%{name}
 
 %check
-glib-compile-schemas --strict --dry-run extension/schemas
-node --test tests/*.test.mjs
+cd %{buildroot}%{extdir}
+for f in extension.js prefs.js metadata.json stylesheet.css; do test -f "$f"; done
+grep -q '"uuid": "%{uuid}"' metadata.json
+grep -q '"version-name": "%{version}"' metadata.json
+# the schema is installed system-wide, not inside the extension
+test ! -e schemas
+glib-compile-schemas --strict --dry-run %{buildroot}%{_datadir}/glib-2.0/schemas
 
 %files
 %license LICENSE
 %doc README.md CHANGELOG.md
-%{_datadir}/gnome-shell/extensions/%{uuid}/
+%{extdir}/
 %{_datadir}/glib-2.0/schemas/%{schema}.gschema.xml
+%{_datadir}/icons/hicolor/scalable/apps/io.github.djshiye.Clipperino.svg
 # Plain %%config, not noreplace: an upgrade replaces an older hand-added copy
 # (saved as .rpmorig/.rpmsave), which is how users of the old per-Fedora
 # repository move to the signed one.
@@ -65,6 +89,11 @@ node --test tests/*.test.mjs
 %{_sysconfdir}/pki/rpm-gpg/RPM-GPG-KEY-djshiye-%{name}
 
 %changelog
+* Sat Dec 19 2026 Dino Klisura <115914552+djshiye@users.noreply.github.com> - 2.1.0-1
+- Also built for Ubuntu (.deb) and Arch Linux, and signed on the owner's own PC
+- Needs GNOME Shell 51 or later (GNOME 50 is no longer supported)
+- Installs the app icon, and Elite 0.2.0 and later uses this package instead of its own copy
+
 * Fri Dec 18 2026 Dino Klisura <115914552+djshiye@users.noreply.github.com> - 2.0.3-1
 - Fix the history menu lagging when it opens
 

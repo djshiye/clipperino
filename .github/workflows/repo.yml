@@ -1,115 +1,273 @@
-name: dnf repository
+# Publishes the dnf, apt and pacman repositories, and the project page, on GitHub Pages
+# (https://djshiye.github.io/clipperino/), so `sudo dnf upgrade`, `apt upgrade` and
+# `pacman -Syu` pick up new versions. The dnf repository stays at /rpm/, where existing
+# installs already look for it, and the old per-Fedora addresses (fedora/<N>/x86_64/) keep
+# serving metadata that points at the same files.
+#
+# The packages and the repository metadata are signed on Dino's PC with Dino's own OpenPGP key
+# (packaging/clipperino-sign, see docs/SIGNING.md), which uploads them to the release as
+# dnf-repo.tar.gz and starts this workflow. This workflow only checks every signature against
+# packaging/RPM-GPG-KEY-clipperino on main and publishes; it has no key and can't sign anything. Users add the repositories once with the install commands in
+# docs/INSTALL.md, which check the key's fingerprint and install clipperino from here (the
+# package carries clipperino.repo, the apt source and the key). After the deploy the dnf
+# repository is installed from, on Fedora 45, the way a new user, an existing user and a user of
+# the old per-Fedora address have it set up.
+#
+# The site serves the release and the two before it (so `dnf downgrade` can roll back), and
+# never goes back to an older version than the one it serves.
+name: Repositories
 
-# Publishes the signed RPMs of the last three GitHub releases as one dnf
-# repository on GitHub Pages (https://djshiye.github.io/clipperino/rpm/), so
-# `dnf upgrade` picks up new versions on every Fedora release. Older
-# addresses (fedora/<N>/x86_64/) get metadata that points at the same files.
-# Runs after each release (called from ci.yml) or by hand from the Actions tab,
-# then installs the result in clean Fedora 44 and 45 containers.
 on:
-  workflow_call:
+  # Started by clipperino-sign on Dino's PC once it has signed a release, or by hand from the
+  # Actions tab.
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish, for example v1.0"
+        required: true
 
-permissions:
-  contents: read
-  pages: write
-  id-token: write
+permissions: {}
 
 concurrency:
   group: pages
   cancel-in-progress: false
 
 env:
-  APP: clipperino
-  SITE_URL: https://djshiye.github.io/clipperino
+  # The Pages address follows the repository's name.
+  SITE: https://djshiye.github.io/${{ github.event.repository.name }}
 
 jobs:
-  publish:
-    name: Build signed repository
+  # Before anything is published, apt and pacman themselves must accept the signed
+  # Ubuntu and Arch repositories, trusting only the key on main.
+  apt:
+    if: github.repository == 'djshiye/clipperino' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    container:
-      image: fedora:44
-    outputs:
-      evr: ${{ steps.site.outputs.evr }}
+    timeout-minutes: 10
+    container: ubuntu:26.10@sha256:29ac5e68db830ab61b7d77c1ffdb78c73f0631de88a5d77bf4399868f64f38dd  # pinned; bump on purpose
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Download the last three releases
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          dnf install -y --setopt=install_weak_deps=False gh rpm-sign createrepo_c python3-rpm gnupg2
-          mkdir -p new prev
-          i=0
-          for tag in $(gh release list --repo "$GITHUB_REPOSITORY" --limit 3 \
-                         --exclude-drafts --exclude-pre-releases --json tagName -q '.[].tagName'); do
-            [ "$i" -eq 0 ] && dir=new || dir=prev
-            gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir "$dir" \
-              --pattern 'clipperino-[0-9]*.x86_64.rpm' --pattern 'clipperino-[0-9]*.noarch.rpm' \
-              --pattern 'clipperino-[0-9]*.src.rpm' || true
-            i=$((i + 1))
-          done
-          ls -l new prev
-
-      - name: Build repository
-        id: site
-        env:
-          RPM_SIGNING_KEY: ${{ secrets.RPM_SIGNING_KEY }}
-        run: |
-          printf '%s\n' "$RPM_SIGNING_KEY" | gpg --batch --quiet --import
-          FPR=$(gpg --batch --with-colons --list-secret-keys | awk -F: '/^fpr/ {print $10; exit}')
-          gpg --batch --armor --export-options export-minimal --export "$FPR" > "$RUNNER_TEMP/key.asc"
-          # Releases from before signing are left out (they would fail gpgcheck).
-          python3 build-aux/dnf-repo.py --app "$APP" --url "$SITE_URL" --title Clipperino \
-            --summary "Clipboard history built into GNOME Shell" \
-            --icon data/icons/hicolor/scalable/apps/io.github.djshiye.Clipperino.svg \
-            --new new --prev prev --site site \
-            --legacy 'fedora/{N}/x86_64' \
-            --repo-file build-aux/clipperino.repo --key "$RUNNER_TEMP/key.asc"
-          gpgconf --kill all
-          echo "evr=$(rpm -qp --nosignature --qf '%{VERSION}-%{RELEASE}' $(ls new/clipperino-[0-9]*.rpm | grep -v '\.src\.rpm$' | head -1))" >> "$GITHUB_OUTPUT"
-          echo "### Signed with key \`$FPR\`" >> "$GITHUB_STEP_SUMMARY"
-
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1 (first with SHA-256 repository support: v6.0.3)
         with:
-          path: site
+          ref: main
+          sparse-checkout: packaging
+      - name: apt accepts the signed repository
+        env:
+          TAG: ${{ github.event.inputs.tag }}
+        run: |
+          case "$TAG" in v[0-9]*) ;; *) echo "not a release tag: $TAG"; exit 1 ;; esac
+          apt-get update -qq && apt-get install -y -qq --no-install-recommends curl ca-certificates >/dev/null
+          curl -fsSLo bundle.tar.gz "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/dnf-repo.tar.gz"
+          tar -tzf bundle.tar.gz | grep -qx 'apt/' || { echo "no apt/ in the bundle: sign $TAG again with the current clipperino-sign"; exit 1; }
+          mkdir -p /srv/site && tar -xzf bundle.tar.gz -C /srv/site --no-same-owner apt
+          chmod -R a+rX /srv/site   # the signer packs owner-only files; apt reads them as _apt
+          install -Dm644 packaging/RPM-GPG-KEY-clipperino /usr/share/keyrings/clipperino.asc
+          # The same source line the package installs, pointed at the files from the bundle.
+          sed 's|https://djshiye.github.io/clipperino/apt/|file:///srv/site/apt/|' packaging/deb/clipperino.sources > /etc/apt/sources.list.d/clipperino.sources
+          apt-get update -o APT::Update::Error-Mode=any 2>&1 | tee update.log
+          grep -qiE '^(W|E):' update.log && { echo "apt did not accept the repository"; exit 1; }
+          cd /tmp && apt-get download "clipperino=${TAG#v}-1"   # checks the hash from the signed index
+          # The package's apt pin names this repository by its Origin: the signed index must carry it.
+          cp /srv/site/apt/Release /tmp/Release.copy
+          grep -qx 'Origin: Clipperino' /tmp/Release.copy
+          install -Dm644 "$GITHUB_WORKSPACE/packaging/deb/clipperino.pref" /etc/apt/preferences.d/clipperino.pref
+          apt-cache policy clipperino | grep -E '^ +500 file:/srv/site/apt'
+          ls -l /tmp/clipperino_*.deb
 
-  deploy:
-    name: Deploy to GitHub Pages
-    needs: publish
+  pacman:
+    if: github.repository == 'djshiye/clipperino' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    container: archlinux@sha256:375a401bb3c6376b37f40b6dfa25067db37ec78d0b7af67ae6315f43a0184a9d  # pinned; bump on purpose
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1 (first with SHA-256 repository support: v6.0.3)
+        with:
+          ref: main
+          sparse-checkout: packaging
+      - name: pacman accepts the signed repository
+        env:
+          TAG: ${{ github.event.inputs.tag }}
+        run: |
+          case "$TAG" in v[0-9]*) ;; *) echo "not a release tag: $TAG"; exit 1 ;; esac
+          curl -fsSLo bundle.tar.gz "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/dnf-repo.tar.gz"
+          tar -tzf bundle.tar.gz | grep -qx 'arch/' || { echo "no arch/ in the bundle: sign $TAG again with the current clipperino-sign"; exit 1; }
+          mkdir -p /srv/site && tar -xzf bundle.tar.gz -C /srv/site --no-same-owner arch
+          chmod -R a+rX /srv/site
+          pacman-key --init >/dev/null
+          pacman-key --add packaging/RPM-GPG-KEY-clipperino
+          fpr="$(gpg --batch --with-colons --show-keys packaging/RPM-GPG-KEY-clipperino | awk -F: '$1 == "fpr" { print $10; exit }')"
+          pacman-key --lsign-key "$fpr"
+          printf '\n[clipperino]\nSigLevel = Required DatabaseRequired\nServer = file:///srv/site/arch\n' >> /etc/pacman.conf
+          pacman -Sy
+          pacman -Swdd --noconfirm clipperino        # checks the package signature too
+          pacman -Si clipperino | grep -E "^Version +: ${TAG#v}-"
+
+  publish:
+    needs: [apt, pacman]
+    # Only in this repository (never a fork), and only when run on main.
+    if: github.repository == 'djshiye/clipperino' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    container: fedora:45@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c  # pinned; bump on purpose
+    permissions:
+      contents: read    # read tags and the repo file
+      pages: write      # publish the site
+      id-token: write   # required by deploy-pages
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
+    outputs:
+      evr: ${{ steps.check.outputs.evr }}
     steps:
-      - id: deploy
-        uses: actions/deploy-pages@v4
+      - name: Tools
+        run: dnf install -y --setopt=install_weak_deps=False rpm gnupg2 tar gzip git-core curl
 
-  # A clean container adds the repository from its URL (or still has the old
-  # per-Fedora .repo file), installs with signature checks on, and runs it.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1 (first with SHA-256 repository support: v6.0.3)
+        with:
+          ref: main
+          fetch-depth: 0   # tags and history, to check the release below
+
+      - name: Which release
+        env:
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+        run: |
+          git config --global --add safe.directory "$PWD"
+          tag="$INPUT_TAG"
+          case "$tag" in v[0-9]*) ;; *) echo "not a release tag: $tag"; exit 1 ;; esac
+          # A real release: the tag exists here and is on main.
+          git rev-parse -q --verify "refs/tags/$tag" >/dev/null || { echo "no tag $tag"; exit 1; }
+          git merge-base --is-ancestor "$tag" origin/main || { echo "$tag is not on main"; exit 1; }
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+
+      - name: Get the signed repository and check every signature
+        id: check
+        run: |
+          # Signed on Dino's PC (packaging/clipperino-sign) and uploaded to the release as
+          # dnf-repo.tar.gz. Nothing is published unless every package and the repository
+          # metadata are signed by the key in packaging/RPM-GPG-KEY-clipperino on main. The
+          # private key is never on GitHub.
+          key=packaging/RPM-GPG-KEY-clipperino
+          test -s "$key" || { echo "no $key on main"; exit 1; }
+          curl -fsSLo bundle.tar.gz "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/dnf-repo.tar.gz" \
+            || { echo "release $TAG has no dnf-repo.tar.gz yet: run clipperino-sign $TAG on Dino's PC"; exit 1; }
+          # Only plain files and folders under rpm/, fedora/, apt/ and arch/, with plain names.
+          tar -tvzf bundle.tar.gz > list.txt
+          awk '{ print substr($1, 1, 1) }' list.txt | grep -qv '^[-d]$' && { echo "refusing: links or devices in the bundle"; exit 1; }
+          tar -tzf bundle.tar.gz | grep -Evx 'rpm/?|rpm/repodata/?|rpm/[A-Za-z0-9._+~^-]+\.rpm|rpm/repodata/[A-Za-z0-9._-]+|apt/?|apt/[A-Za-z0-9._+~-]+|arch/?|arch/[A-Za-z0-9._+~-]+|fedora/?|fedora/[0-9]+/?|fedora/[0-9]+/x86_64/?|fedora/[0-9]+/x86_64/repodata/?|fedora/[0-9]+/x86_64/repodata/[A-Za-z0-9._-]+' \
+            && { echo "refusing: unexpected paths in the bundle"; exit 1; }
+          mkdir -p site
+          tar -xzf bundle.tar.gz -C site --no-same-owner --no-same-permissions
+          # Repository metadata: signed by the key on main.
+          gpg --batch --dearmor < "$key" > key.gpg
+          gpgv --keyring ./key.gpg site/rpm/repodata/repomd.xml.asc site/rpm/repodata/repomd.xml
+          # The old per-Fedora addresses: the same files, with metadata signed the same way.
+          test -d site/fedora || { echo "$TAG was signed without the fedora/ metadata: update clipperino-sign (docs/SIGNING.md) and sign it again"; exit 1; }
+          n=0
+          for d in site/fedora/*/x86_64; do
+            gpgv --keyring ./key.gpg "$d/repodata/repomd.xml.asc" "$d/repodata/repomd.xml"
+            n=$((n + 1))
+          done
+          [ "$n" -ge 1 ] || { echo "no fedora/<N>/x86_64 metadata in the bundle"; exit 1; }
+          test -f site/fedora/45/x86_64/repodata/repomd.xml || { echo "no metadata for Fedora 45 in the bundle"; exit 1; }
+          # Each package: signed by that key and nothing else trusted (a fresh rpm root).
+          mkdir -p vroot
+          rpmkeys --root "$PWD/vroot" --import "$key"
+          for p in site/rpm/*.rpm; do
+            rpmkeys --root "$PWD/vroot" --define '_pkgverify_level all' --checksig "$p"
+            test "$(rpm -qp --nosignature --qf '%{name}' "$p")" = clipperino || { echo "refusing: $p"; exit 1; }
+          done
+          # Ubuntu (apt) and Arch (pacman).
+          test -d site/apt && test -d site/arch || { echo "$TAG was signed without the Ubuntu and Arch repositories: update clipperino-sign (docs/SIGNING.md) and sign it again"; exit 1; }
+          gpgv --keyring ./key.gpg site/apt/InRelease
+          gpgv --keyring ./key.gpg site/apt/Release.gpg site/apt/Release
+          for f in site/arch/*.pkg.tar.xz site/arch/clipperino.db site/arch/clipperino.db.tar.gz; do
+            gpgv --keyring ./key.gpg "$f.sig" "$f"
+          done
+          ls site/apt/clipperino_"${TAG#v}"-*_all.deb site/arch/clipperino-"${TAG#v}"-*-any.pkg.tar.xz >/dev/null \
+            || { echo "the bundle has no Ubuntu or Arch package for $TAG"; exit 1; }
+          main="$(ls site/rpm/clipperino-"${TAG#v}"-*.noarch.rpm 2>/dev/null | head -1)"
+          [ -n "$main" ] || { echo "the bundle has no clipperino ${TAG#v}"; exit 1; }
+          evr="$(rpm -qp --nosignature --qf '%{evr}' "$main")"
+          echo "EVR=$evr" >> "$GITHUB_ENV"
+          echo "evr=$evr" >> "$GITHUB_OUTPUT"
+          ls -l site/rpm
+
+      - name: Never go back to an older version
+        run: |
+          code="$(curl -sSL -o served.txt -w '%{http_code}' "$SITE/version.txt")"
+          case "$code" in
+            200) served="$(cat served.txt)" ;;
+            404) served="" ;;   # first publish
+            *) echo "could not read the served version (HTTP $code)"; exit 1 ;;
+          esac
+          echo "served: ${served:-nothing yet}, new: $EVR"
+          # Both go into an rpm Lua expression below: allow only version characters.
+          for v in "$EVR" ${served:+"$served"}; do
+            printf '%s' "$v" | grep -Eqx '[0-9A-Za-z.:~^_+-]+' || { echo "refusing: bad version string"; exit 1; }
+          done
+          if [ -n "$served" ]; then
+            cmp="$(rpm --eval "%{lua: print(rpm.vercmp('$EVR', '$served'))}")"
+            [ "$cmp" -ge 0 ] || { echo "refusing: $EVR is older than the served $served"; exit 1; }
+          fi
+
+      - name: Build the site
+        run: |
+          # RPM-GPG-KEY-djshiye is the address of the key in the .repo file that has always
+          # been served (and that existing installs still have); clipperino.repo is that file.
+          cp packaging/RPM-GPG-KEY-clipperino site/
+          cp packaging/RPM-GPG-KEY-clipperino site/RPM-GPG-KEY-djshiye
+          cp packaging/clipperino-bootstrap.repo site/clipperino.repo
+          touch site/.nojekyll
+          echo "$EVR" > site/version.txt
+          # The project page (pages/): never replaces the files above or the signed repositories.
+          sh packaging/build-pages.sh site "${TAG#v}"
+
+      - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa  # v3.0.1
+        with:
+          path: site
+          # One name per attempt: "Re-run failed jobs" adds a second artifact to the same run,
+          # and deploy-pages refuses a name that two artifacts share.
+          name: github-pages-${{ github.run_attempt }}
+
+      - id: deploy
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e  # v4.0.5
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}
+
+  # A clean Fedora 45 container installs the package from the published site, with signature
+  # checks on, in the three ways people have the repository set up:
+  #   new       `dnf config-manager addrepo --from-repofile=.../clipperino.repo`, as in the README;
+  #   existing  the repository file earlier versions of the package installed (/rpm/, key from the web);
+  #   legacy    the file added by hand for the old per-Fedora address, without signature checks.
+  # Pages can take a minute or two after a deploy, so each retries.
   verify:
-    name: Install on Fedora ${{ matrix.fedora }} (${{ matrix.setup }} repo file)
-    needs: [publish, deploy]
+    name: Install on Fedora 45 (${{ matrix.setup }} repo file)
+    needs: publish
+    if: github.repository == 'djshiye/clipperino' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        fedora: [44, 45]
-        setup: [new, legacy]
-    container:
-      image: fedora:${{ matrix.fedora }}
+        setup: [new, existing, legacy]
+    container: fedora:45@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c  # pinned; bump on purpose
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1 (first with SHA-256 repository support: v6.0.3)
         with:
-          sparse-checkout: build-aux/verify-install.sh
-          sparse-checkout-cone-mode: false
+          ref: main
+          sparse-checkout: packaging
       - name: Install from the published repository
-        run: |
-          sh build-aux/verify-install.sh "${{ matrix.setup }}" "$APP" "$SITE_URL" \
-            "${{ needs.publish.outputs.evr }}" "$SITE_URL/fedora/\$releasever/\$basearch/"
+        env:
+          EVR: ${{ needs.publish.outputs.evr }}
+        run: sh packaging/verify-install.sh "${{ matrix.setup }}" clipperino "$SITE" "$EVR"
       - name: Smoke test
         run: |
           # The extension and its settings schema are where GNOME Shell looks.
           ext=/usr/share/gnome-shell/extensions/clipperino@djshiye.github.io
           test -f $ext/metadata.json -a -f $ext/extension.js -a -f $ext/prefs.js
-          gsettings get org.gnome.shell.extensions.clipperino toggle-history
+          test ! -e $ext/schemas
+          test "$(GSETTINGS_BACKEND=memory gsettings get org.gnome.shell.extensions.clipperino toggle-history)" = "['<Super><Shift>v']"

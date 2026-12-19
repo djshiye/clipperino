@@ -1,0 +1,8 @@
+post_install() {
+    echo "Clipperino: log out and back in once, then turn it on in the Extensions app or with:"
+    echo "  gnome-extensions enable clipperino@djshiye.github.io"
+}
+
+post_upgrade() {
+    echo "Clipperino: log out and back in to load the new version."
+}

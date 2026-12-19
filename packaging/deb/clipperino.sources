@@ -1,0 +1,8 @@
+# Where `sudo apt upgrade` finds new versions of Clipperino.
+# Everything in it is signed with Dino's own OpenPGP key, on Dino's PC (docs/SIGNING.md).
+# apt refuses anything that key didn't sign. The key comes with the package
+# (/usr/share/keyrings/clipperino.asc) and is never fetched from the web.
+Types: deb
+URIs: https://djshiye.github.io/clipperino/apt/
+Suites: ./
+Signed-By: /usr/share/keyrings/clipperino.asc

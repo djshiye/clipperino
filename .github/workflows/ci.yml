@@ -1,27 +1,35 @@
+# Cheap checks, on pull requests and pushes to main, and as the first gate of the Release
+# workflow (which calls this file): unit tests, a syntax check of every script, the schema and
+# metadata checks, and the tests of the packaging and signing scripts. One small job on
+# ubuntu-latest: no matrix, no containers, no keys.
 name: CI
 
-# Pushes and pull requests: unit tests, a syntax check of every script and
-# a schema check, on the stock Ubuntu runner (under a minute, no container).
-# Version tags (v*): build the noarch RPM once on Fedora 44, sign it, publish
-# the GitHub release with the RPM and the extensions.gnome.org bundle, and
-# refresh the signed dnf repository.
 on:
+  pull_request:
   push:
     branches: [main]
-    tags: ["v*"]
-  pull_request:
-  workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
+# A newer push to a pull request replaces the run before it. Nothing else is cancelled: not a
+# push to main, and never the run a release calls. The workflow name is in the group because a
+# called workflow sees the caller's github.workflow ("Release"), so a release's checks never
+# share a group with the push CI of the same ref.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  check:
-    name: Check
-    if: github.ref_type != 'tag'
+  checks:
+    name: Checks
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1 (first with SHA-256 repository support: v6.0.3)
 
       - name: Unit tests
         run: node --test tests/*.test.mjs
@@ -30,166 +38,23 @@ jobs:
         run: for f in $(find extension -name '*.js'); do node --check "$f"; done
 
       - name: Settings schema
-        run: glib-compile-schemas --strict --dry-run extension/schemas
+        run: |
+          command -v glib-compile-schemas >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq libglib2.0-bin; }
+          glib-compile-schemas --strict --dry-run extension/schemas
 
       - name: Metadata
         run: |
           python3 - <<'PY'
-          import json
+          import json, re
           m = json.load(open("extension/metadata.json"))
           assert m["uuid"] == "clipperino@djshiye.github.io", m["uuid"]
           assert m["settings-schema"] == "org.gnome.shell.extensions.clipperino"
           assert all(v.isdigit() for v in m["shell-version"]), m["shell-version"]
+          assert re.fullmatch(r"[0-9]+(\.[0-9]+)*", m["version-name"]), "version-name must be digits and dots (it is the package version)"
+          print("version", m["version-name"], "for GNOME", ", ".join(m["shell-version"]))
           PY
 
-  rpm:
-    name: Build RPM (Fedora 44)
-    if: github.ref_type == 'tag'
-    runs-on: ubuntu-latest
-    container:
-      image: fedora:44
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install build dependencies
+      - name: Packaging and signing scripts
         run: |
-          dnf install -y --setopt=install_weak_deps=False \
-            glib2 nodejs gnome-shell zip rpm-build rpmdevtools rpmlint python3 tar gnupg2
-
-      # The only step that sees the signing secret, before any project code
-      # runs: it exports the public half for the package and forgets the rest.
-      - name: Public signing key
-        env:
-          RPM_SIGNING_KEY: ${{ secrets.RPM_SIGNING_KEY }}
-        run: |
-          test -n "$RPM_SIGNING_KEY" || { echo "::error::The RPM_SIGNING_KEY secret is not set."; exit 1; }
-          rpmdev-setuptree
-          export GNUPGHOME=$(mktemp -d)
-          printf '%s\n' "$RPM_SIGNING_KEY" | gpg --batch --quiet --import
-          gpg --batch --armor --export-options export-minimal --export > ~/rpmbuild/SOURCES/RPM-GPG-KEY-djshiye
-          gpgconf --kill all
-          rm -rf "$GNUPGHOME"
-
-      - name: Build RPM and extension bundle
-        run: |
-          VERSION=$(python3 -c 'import json; print(json.load(open("extension/metadata.json"))["version-name"])')
-          test "v$VERSION" = "$GITHUB_REF_NAME" || { echo "Tag $GITHUB_REF_NAME != metadata.json $VERSION"; exit 1; }
-          grep -q "^Version: *$VERSION\$" build-aux/clipperino.spec || { echo "spec Version is not $VERSION"; exit 1; }
-          # Build outside the checkout: tar refuses to archive a directory
-          # that changes while it is read (its own output landing in it).
-          DIST="$RUNNER_TEMP/dist"; mkdir -p "$DIST"
-          tar --exclude=./.git --exclude=./dist \
-              --transform "s,^\./,clipperino-${VERSION}/," -czf "$DIST/clipperino-${VERSION}.tar.gz" .
-          cp "$DIST/clipperino-${VERSION}.tar.gz" ~/rpmbuild/SOURCES/
-          rpmbuild -ba build-aux/clipperino.spec
-          rpmlint build-aux/clipperino.spec ~/rpmbuild/RPMS/noarch/clipperino-*.rpm
-          rpm -qp --requires ~/rpmbuild/RPMS/noarch/clipperino-[0-9]*.rpm
-          sh build-aux/pack.sh
-          # One flat directory: the release and the repository take the files as they are.
-          mkdir -p out
-          cp ~/rpmbuild/RPMS/noarch/clipperino-[0-9]*.rpm ~/rpmbuild/SRPMS/clipperino-[0-9]*.src.rpm out/
-          mkdir -p out-src
-          cp "$DIST/clipperino-${VERSION}.tar.gz" dist/*.shell-extension.zip out-src/
-
-      - name: Upload RPMs
-        uses: actions/upload-artifact@v4
-        with:
-          name: clipperino-rpms-unsigned
-          path: out/*.rpm
-          if-no-files-found: error
-
-      # The spec downloads the tarball from the release (Source0); the zip
-      # is what extensions.gnome.org takes.
-      - name: Upload sources and extension bundle
-        uses: actions/upload-artifact@v4
-        with:
-          name: clipperino-sources
-          path: out-src/*
-          if-no-files-found: error
-
-  # Signing runs apart from the build, so no project code sees the private key.
-  sign:
-    name: Sign RPMs
-    needs: rpm
-    runs-on: ubuntu-latest
-    container:
-      image: fedora:44
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: clipperino-rpms-unsigned
-          path: rpms
-      - name: Sign
-        env:
-          RPM_SIGNING_KEY: ${{ secrets.RPM_SIGNING_KEY }}
-        run: |
-          dnf install -y --setopt=install_weak_deps=False rpm-sign gnupg2
-          printf '%s\n' "$RPM_SIGNING_KEY" | gpg --batch --quiet --import
-          FPR=$(gpg --batch --with-colons --list-secret-keys | awk -F: '/^fpr/ {print $10; exit}')
-          rpmsign --define "_gpg_name $FPR" --addsign rpms/*.rpm
-          gpg --batch --armor --export "$FPR" > key.asc
-          rpm --import key.asc
-          rpm -K rpms/*.rpm
-          gpgconf --kill all
-      - uses: actions/upload-artifact@v4
-        with:
-          name: clipperino-rpms
-          path: rpms/*.rpm
-          if-no-files-found: error
-
-  release:
-    name: Publish GitHub release
-    needs: sign
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/download-artifact@v4
-        with:
-          name: clipperino-rpms
-          path: assets/clipperino-rpms
-      - uses: actions/download-artifact@v4
-        with:
-          name: clipperino-sources
-          path: assets/clipperino-sources
-
-      - name: Create release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          VERSION="${GITHUB_REF_NAME#v}"
-          # Notes: this version's section of CHANGELOG.md.
-          awk -v v="$VERSION" '
-            $0 ~ "^## " v " " {on=1; next}
-            on && /^## / {exit}
-            on {print}
-          ' CHANGELOG.md > notes.md
-          test -s notes.md || { echo "No CHANGELOG.md section for $VERSION"; exit 1; }
-          ASSETS=(assets/clipperino-sources/* assets/clipperino-rpms/*.rpm)
-          # A release published from the GitHub website already exists when
-          # its tag push gets here: fill it in instead of failing.
-          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" "${ASSETS[@]}" \
-              --repo "$GITHUB_REPOSITORY" --clobber
-            gh release edit "$GITHUB_REF_NAME" \
-              --repo "$GITHUB_REPOSITORY" \
-              --title "Clipperino $VERSION" \
-              --notes-file notes.md
-          else
-            gh release create "$GITHUB_REF_NAME" "${ASSETS[@]}" \
-              --repo "$GITHUB_REPOSITORY" \
-              --title "Clipperino $VERSION" \
-              --notes-file notes.md
-          fi
-
-  dnf-repo:
-    name: Update dnf repository
-    needs: release
-    permissions:
-      contents: read
-      pages: write
-      id-token: write
-    uses: ./.github/workflows/repo.yml
-    secrets: inherit
+          for f in packaging/*.sh packaging/clipperino-sign packaging/deb/*.sh packaging/deb/postinst packaging/deb/postrm packaging/arch/*.sh packaging/arch/PKGBUILD; do bash -n "$f"; done
+          python3 -I -m unittest discover -s tests -p 'test_*.py' -v
