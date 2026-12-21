@@ -635,11 +635,37 @@ site_check() {
 # Run by the systemd user timer: if the newest release has no signed repository yet,
 # sign and publish it; if it has one but the site is behind, publish it again.
 # Quiet when there is nothing to do or GitHub can't be reached.
+# The signer keeps itself up to date, so a change to it never needs your hands: before each timer
+# run it fetches its newest version from main, the branch every package it signs is built from
+# (so this trusts nothing it didn't already), checks that it is a whole bash script of this
+# signer for this repository, and swaps itself for it. A copy that fails any check is ignored.
+SELF_PATH=packaging/clipperino-sign
+self_update() {
+    [ -z "${SIGN_SELF_UPDATED:-}" ] || return 0
+    local self new
+    self="$(readlink -f "$0")"
+    [ -w "$self" ] && [ -w "$(dirname "$self")" ] || return 0
+    new="$(mktemp "$self.new.XXXXXX")" || return 0
+    if ! gh api -H 'Accept: application/vnd.github.raw' "repos/$REPO/contents/$SELF_PATH?ref=main" > "$new" 2>/dev/null \
+       || cmp -s "$new" "$self" \
+       || [ "$(head -n1 "$new")" != '#!/bin/bash' ] \
+       || ! grep -q "^REPO=$REPO\b" "$new" \
+       || ! grep -q '^cmd_auto()' "$new" \
+       || ! bash -n "$new" 2>/dev/null; then
+        rm -f "$new"
+        return 0
+    fi
+    chmod 755 "$new" && mv -f "$new" "$self" || { rm -f "$new"; return 0; }
+    notify "Clipperino: the signer updated itself" "It now runs the newest version from main."
+    SIGN_SELF_UPDATED=1 exec "$self" auto
+}
+
 cmd_auto() {
     need gpg gpgv rpmsign rpm rpmkeys createrepo_c gh sha256sum tar flock python3 curl
     saved_key
     exec 9>"$CONF/auto.lock"
     flock -n 9 || exit 0
+    self_update
     newest="$(newest_release 2>/dev/null)" || exit 0
     read -r tag draft <<<"$newest"
     case "$tag" in v[0-9]*) ;; *) exit 0 ;; esac
