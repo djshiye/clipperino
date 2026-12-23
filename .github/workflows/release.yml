@@ -260,7 +260,7 @@ jobs:
   # only read.
   all-ten:
     needs: [gate, rpm, deb, arch]
-    uses: djshiye/Elite/.github/workflows/all-ten.yml@0087a66a210f71866f6abb958ab239c7355753f87e7c7495618856ae205424c5
+    uses: djshiye/Elite/.github/workflows/all-ten.yml@1393c48e4bbe684f66711d17ee4faf75f34555473e2bdf362ecd9bd3b678804b  # pinned; bump on purpose
     permissions:
       contents: read
     with:
