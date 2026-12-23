@@ -160,6 +160,8 @@ if a[0] == "api":
     if "/compare/main..." in path:
         assert path.endswith("..." + rd("tagsha").strip()), path
         print(rd("compare", "behind").strip()); sys.exit(0)
+    # The repository itself: what the signer asks to tell "GitHub does not answer" from "no provenance".
+    if path == "repos/djshiye/clipperino": sys.exit(0)
     sys.exit(1)
 def key(t): return [int(x) for x in t[1:].split(".")]
 def newest_first():

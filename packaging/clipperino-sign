@@ -337,16 +337,26 @@ tag_commit() {
     return 1
 }
 
-# Before anything is signed: the tag must point at a commit that is on main. Sets $sha.
-check_on_main() {
-    sha="$(tag_commit "$1")" || refuse "could not find the commit of tag $1 on GitHub."
+# Sets $sha to the commit of tag $1 and checks that it is on main. If it is not, $why says why,
+# and $sure is set when trying again can't change the answer.
+why="" sure=""
+on_main() {
     local st
-    st="$(gh api "repos/$REPO/compare/main...$sha" --jq .status 2>/dev/null)" || refuse "could not check that $1 is on main."
+    sure=""
+    why="could not find the commit of tag $1 on GitHub."
+    sha="$(tag_commit "$1")" || return 1
+    why="could not check that $1 is on main."
+    st="$(gh api "repos/$REPO/compare/main...$sha" --jq .status 2>/dev/null)" || return 1
+    why="$1 ($sha) is not on main (GitHub says: ${st:-nothing})."
     case "$st" in
         behind|identical) ;;   # the commit is main, or an older commit of main
-        *) refuse "$1 ($sha) is not on main (GitHub says: ${st:-nothing})." ;;
+        *) sure=1; return 1 ;;
     esac
+    why=""
 }
+
+# Before anything is signed: the tag must point at a commit that is on main. Sets $sha.
+check_on_main() { on_main "$1" || refuse "$why"; }
 
 # The file has a build provenance attestation (Sigstore) saying that this repository's
 # Release workflow built it from commit $sha, on GitHub's own runners: run for the tag
@@ -635,49 +645,281 @@ site_check() {
 # Run by the systemd user timer: if the newest release has no signed repository yet,
 # sign and publish it; if it has one but the site is behind, publish it again.
 # Quiet when there is nothing to do or GitHub can't be reached.
-# The signer keeps itself up to date, so a change to it never needs your hands: before each timer
-# run it fetches its newest version from main, the branch every package it signs is built from
-# (so this trusts nothing it didn't already), checks that it is a whole bash script of this
-# signer for this repository, and swaps itself for it. A copy that fails any check is ignored.
+#
+# The signer keeps itself up to date, so a change to it never needs your hands. It takes a new
+# copy of itself from one place only: the commit of a release, and only after that release
+# passed the checks below (its tag is on main; every file in its checksum list matches, has
+# build provenance for that commit, and its RPMs are of the tag's version, so the tag can't be
+# a new name for an older build). So a change that is only on main reaches this PC with the
+# next release, never before, and never from a commit the Release workflow did not build. The
+# release must be newer than the one this copy came with (no going back to an older signer),
+# the new copy must show on this PC that it starts and can do this same update itself (a trial
+# run in which a copy of it takes the signer from this very release, and can sign nothing), and
+# the copy it replaces is kept in $CONF/signer-before. A release is signed only by the signer
+# that came with it, or a newer one: while that can't be settled, the release waits, and you are
+# told why. A release never changes once it is out, so a fix to the signer needs a new version.
+#
+# What every later signer has to keep, or the copies on PCs can't follow: its path
+# (packaging/clipperino-sign), release tags like v1.2.3, SHA256SUMS on the release with every
+# file in it attested by release.yml, and `self-check TAG` answering "signer ready".
 SELF_PATH=packaging/clipperino-sign
+# What a timer run needs. A new copy checks this on your PC before it is taken (self-check).
+AUTO_NEEDS="gpg gpgv rpmsign rpm rpmkeys createrepo_c gh sha256sum tar flock python3 curl timeout sync"
+
+# Release $1 is newer than release $2 (tags like v1.2.3).
+newer() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -n1)" = "$1" ]; }
+
+# Writes the one line $2 to the file $1: all of it or nothing, also when the power goes.
+keep() { printf '%s\n' "$2" > "$1.new" && sync "$1.new" && mv -f "$1.new" "$1"; }
+
+# Seconds since the file $1 was last written. A time in the future (the clock was wrong when it
+# was written) counts as long ago, so such a note can't hold anything up.
+age() {
+    local t
+    t=$(( $(date +%s) - $(stat -c %Y "$1" 2>/dev/null || echo 0) ))
+    [ "$t" -ge 0 ] || t=999999999
+    echo "$t"
+}
+
+# From here on no call to GitHub waits for ever: one that hangs would keep the lock, and no later
+# run could start.
+limit_gh() { gh() { timeout -k 30 1800 gh "$@"; }; }
+
+# The files $1 and $2 are both there and hold the same bytes (by checksum: a tool this already needs).
+same() {
+    local a b
+    [ -f "$1" ] && [ -f "$2" ] || return 1
+    a="$(sha256sum < "$1")" && b="$(sha256sum < "$2")" || return 1
+    [ "${#a}" -ge 64 ] && [ "$a" = "$b" ]
+}
+
+# Release $1 is what the Release workflow built from commit $sha as that version: every file in
+# its checksum list matches, has build provenance for the commit (see attested), and each RPM
+# is of the tag's version. Without the last one, files that were really built for an older
+# release would pass under any new tag put on their commit. It goes by the names in the list,
+# not by names this copy knows, so it also holds for a later release with other packages.
+# Downloads into $2. Sets $why and $sure like on_main.
+release_built() {
+    local tag="$1" d="$2" sum n v some=""
+    sure=""
+    why="could not download the checksum list of $tag."
+    mkdir -p "$d" || return 1
+    gh release download "$tag" --repo "$REPO" -D "$d" -p SHA256SUMS >/dev/null 2>&1 || return 1
+    # Only "checksum  plain-file-name" lines: no paths, no patterns.
+    sure=1
+    why="the checksum list of $tag is not a short list of plain file names."
+    [ -s "$d/SHA256SUMS" ] && [ "$(wc -l < "$d/SHA256SUMS")" -le 20 ] || return 1
+    if grep -qvE '^[0-9a-f]{64}  [A-Za-z0-9][A-Za-z0-9._+@~-]*$' "$d/SHA256SUMS"; then return 1; fi
+    while read -r -u3 sum n || [ -n "$sum" ]; do
+        sure=""
+        why="could not download $n of $tag."
+        [ "$n" != SHA256SUMS ] || return 1
+        gh release download "$tag" --repo "$REPO" -D "$d" -p "$n" >/dev/null 2>&1 || return 1
+        sure=1
+        why="$n of $tag does not match its SHA256SUMS."
+        (cd "$d" && echo "$sum  $n" | sha256sum --quiet -c - >/dev/null 2>&1) || return 1
+        why="$n of $tag has no build provenance from this repository's Release workflow for commit $sha."
+        if ! attested "$d/$n" "$tag"; then
+            # No answer from GitHub looks the same as no provenance: ask it something plain to tell.
+            if ! gh api "repos/$REPO" --jq .id >/dev/null 2>&1; then
+                sure=""
+                why="could not ask GitHub for the build provenance of $n of $tag."
+            fi
+            return 1
+        fi
+        case "$n" in
+            *.rpm)
+                v="$(rpm -qp --nosignature --qf '%{version}' "$d/$n" 2>/dev/null || :)"
+                why="$n of $tag is version ${v:-unknown}, not ${tag#v}."
+                [ "$v" = "${tag#v}" ] || return 1
+                some=1 ;;
+        esac
+    done 3< "$d/SHA256SUMS"
+    why="$tag has no RPM, so nothing says which version it is."
+    [ -n "$some" ] || return 1
+    why="" sure=""
+}
+
+# The signer that came with release $1, as $work/signer/new. The release must have passed
+# on_main, which sets $sha. Sets $why and $sure like on_main.
+signer_of() {
+    local d="$work/signer"
+    sure=""
+    why="could not download $SELF_PATH of $1."
+    gh api -H 'Accept: application/vnd.github.raw' "repos/$REPO/contents/$SELF_PATH?ref=$sha" > "$d/new" 2>/dev/null || return 1
+    sure=1
+    why="$SELF_PATH of $1 is not a whole signer for $REPO."
+    [ "$(head -n1 "$d/new")" = '#!/bin/bash' ] || return 1
+    grep -q "^REPO=$REPO\b" "$d/new" && grep -q '^cmd_auto()' "$d/new" && bash -n "$d/new" 2>/dev/null || return 1
+    why="" sure=""
+}
+
+# $1: the newest release, $2: the names of its files. Returns
+#   0  settled: this copy came with that release or a newer one (or nobody may change this copy);
+#   1  tried now and could not settle it: $why says why, $sure is set when trying again can't help;
+#   2  not settled, and nothing to do about it in this run.
+# When it takes a new copy it does not return: the new copy carries on.
 self_update() {
-    [ -z "${SIGN_SELF_UPDATED:-}" ] || return 0
-    local self new
+    # The copy that just took over does not look again in the same run. Only a copy that took
+    # over from a signer that kept no note (the ones that came from main) notes its release now.
+    [ -z "${SIGN_SELF_UPDATED:-}" ] || [ ! -s "$CONF/signer-release" ] || return 0
+    local tag="$1" assets="$2" self at have tried new out
     self="$(readlink -f "$0")"
     [ -w "$self" ] && [ -w "$(dirname "$self")" ] || return 0
-    new="$(mktemp "$self.new.XXXXXX")" || return 0
-    if ! gh api -H 'Accept: application/vnd.github.raw' "repos/$REPO/contents/$SELF_PATH?ref=main" > "$new" 2>/dev/null \
-       || cmp -s "$new" "$self" \
-       || [ "$(head -n1 "$new")" != '#!/bin/bash' ] \
-       || ! grep -q "^REPO=$REPO\b" "$new" \
-       || ! grep -q '^cmd_auto()' "$new" \
-       || ! bash -n "$new" 2>/dev/null; then
-        rm -f "$new"
+    [[ "$tag" =~ ^v[0-9]+(\.[0-9]+)*$ ]] || return 0
+    at="$CONF/signer-release" tried="$CONF/signer-tried"
+    have="$(cat "$at" 2>/dev/null || :)"
+    [[ "$have" =~ ^v[0-9]+(\.[0-9]+)*$ ]] || have=""      # none yet, or not whole
+    if [ -n "$have" ] && ! newer "$tag" "$have"; then return 0; fi
+    grep -qx SHA256SUMS <<<"$assets" || return 2      # the release is still being put together
+    # After a release that could not be used, wait an hour before looking at it again.
+    if [ "$(cat "$tried" 2>/dev/null || :)" = "$tag" ] && [ "$(age "$tried")" -lt 3600 ]; then return 2; fi
+    newwork
+    mkdir -p "$work/signer"
+    if ! on_main "$tag" || ! release_built "$tag" "$work/signer/release"; then
+        self_update_failed "$tag"
+        return 1
+    fi
+    if [ -z "$have" ]; then
+        # The first run of this copy on this PC. You installed it from main, which is at least
+        # as new as the newest release, so only a later release can bring a newer signer: this
+        # one is noted (now that it is checked: nothing unchecked is ever noted) and nothing is taken.
+        if ! keep "$at" "$tag"; then why="could not write $at."; sure=""; self_update_failed "$tag"; return 1; fi
+        rm -f "$tried" "$CONF/signer-refused"
+        cleanup; work=""
         return 0
     fi
-    chmod 755 "$new" && mv -f "$new" "$self" || { rm -f "$new"; return 0; }
-    notify "Clipperino: the signer updated itself" "It now runs the newest version from main."
+    if ! signer_of "$tag"; then
+        self_update_failed "$tag"
+        return 1
+    fi
+    if same "$work/signer/new" "$self"; then
+        # The same signer came with this release: note the release, nothing to swap.
+        if ! keep "$at" "$tag"; then why="could not write $at."; sure=""; self_update_failed "$tag"; return 1; fi
+        rm -f "$tried" "$CONF/signer-refused"
+        cleanup; work=""
+        return 0
+    fi
+    # Before it replaces the one that works, the new copy must show on this PC that it starts
+    # (its tools are here, it finds your key) and that it can do what the next update will ask
+    # of it: a trial run in which a copy of it takes the signer from this very release (see
+    # cmd_self_check). While it is on trial it can sign nothing and tell you nothing: gpg only
+    # lists keys for it, rpmsign answers no, and its notifications go nowhere (shell functions
+    # that it and everything it starts get in place of those three tools).
+    out="$(
+        gpg() { case " $* " in *" --list-secret-keys "*) command gpg "$@" ;; *) return 1 ;; esac; }
+        rpmsign() { return 1; }
+        notify-send() { return 0; }
+        export -f gpg rpmsign notify-send
+        timeout -k 30 1500 bash "$work/signer/new" self-check "$tag" 2>&1 | tail -n1 | sed 's/\x1b\[[0-9;]*m//g'
+    )" || :
+    if [ "$out" != "signer ready" ]; then
+        out="${out#Stopped: }"
+        why="the signer that came with $tag does not work on this PC: ${out:-it said nothing}"
+        sure=1
+        self_update_failed "$tag"
+        return 1
+    fi
+    why="could not put the new signer in place."
+    sure=""
+    new="$(mktemp "$self.new.XXXXXX")" || { self_update_failed "$tag"; return 1; }
+    # The new file is whole on the disk before it takes the signer's name (a rename, so a run
+    # that reads the old file is not disturbed), and the release is noted last: a run that is
+    # cut short in between finds the same signer in the release and only notes it.
+    if ! { cp "$work/signer/new" "$new" && chmod 755 "$new" && sync "$new" \
+           && install -m 600 "$self" "$CONF/signer-before" && mv -f "$new" "$self" && keep "$at" "$tag"; }; then
+        rm -f "$new" "$at.new"
+        self_update_failed "$tag"
+        return 1
+    fi
+    why=""
+    rm -f "$tried" "$CONF/signer-refused"
+    cleanup; work=""
+    if [ -n "${SIGN_TRIAL:-}" ]; then echo "trial done"; exit 0; fi
+    notify "Clipperino: the signer updated itself" "It now runs the one that came with Clipperino ${tag#v}. What changed: https://github.com/$REPO/commits/$tag/$SELF_PATH"
     SIGN_SELF_UPDATED=1 exec "$self" auto
 }
 
-cmd_auto() {
-    need gpg gpgv rpmsign rpm rpmkeys createrepo_c gh sha256sum tar flock python3 curl
+# Notes why release $1 could not be settled, and looks at it again in an hour.
+self_update_failed() {
+    printf '%s %s: %s\n' "$(date -Is)" "$1" "$why" > "$CONF/self-update.log" || :
+    keep "$CONF/signer-tried" "$1" || :
+    cleanup; work=""
+}
+
+# What a new copy answers before it replaces the one on your PC: "signer ready" as its last
+# line. Without a release: it starts here (its tools are installed, it finds your key). With
+# one ($1), it also shows that it can do the next update, by doing this one in a trial run: a
+# copy of this file, with one line more and noted as the signer of an older release, runs
+# `auto` with its notes in a folder of its own ($SIGN_TRIAL), and must end up as the signer of
+# release $1, which must be this very file. The trial run stops right after the update and
+# signs nothing. So a copy that could not update itself the next time is never taken.
+cmd_self_check() {
+    # shellcheck disable=SC2086  # a list of words
+    need $AUTO_NEEDS
     saved_key
+    if [ -n "${1:-}" ] && [ -z "${SIGN_TRIAL:-}" ]; then
+        local me trial out
+        me="$(readlink -f "$0")"
+        newwork
+        trial="$work/trial"
+        mkdir -p "$trial/notes" "$trial/pc" || die "could not prepare a trial run."
+        cp "$CONF/key-fingerprint" "$trial/notes/" && echo v0 > "$trial/notes/signer-release" \
+            && { cat "$me"; echo "# a copy for a trial run"; } > "$trial/pc/signer" || die "could not prepare a trial run."
+        out="$(SIGN_TRIAL="$trial/notes" SIGN_SELF_UPDATED='' timeout -k 30 1200 bash "$trial/pc/signer" auto 2>&1 | tail -n1 | sed 's/\x1b\[[0-9;]*m//g')" || :
+        out="${out#Stopped: }"
+        [ "$out" = "trial done" ] || die "it could not take itself from $1 in a trial run: ${out:-it said nothing}"
+        [ "$(cat "$trial/notes/signer-release" 2>/dev/null || :)" = "$1" ] || die "its trial run did not end at $1 (is there a newer release?)."
+        same "$trial/pc/signer" "$me" || die "the signer of $1 is not this one."
+    fi
+    echo "signer ready"
+}
+
+cmd_auto() {
+    # A trial run (see cmd_self_check) keeps its notes in a folder of its own.
+    [ -z "${SIGN_TRIAL:-}" ] || CONF="$SIGN_TRIAL"
+    # shellcheck disable=SC2086  # a list of words
+    need $AUTO_NEEDS
+    saved_key
+    limit_gh
     exec 9>"$CONF/auto.lock"
     flock -n 9 || exit 0
-    self_update
     newest="$(newest_release 2>/dev/null)" || exit 0
     read -r tag draft <<<"$newest"
     case "$tag" in v[0-9]*) ;; *) exit 0 ;; esac
     assets="$(gh release view "$tag" --repo "$REPO" --json assets -q '.assets[].name' 2>/dev/null)" || exit 0
+    settled=0
+    self_update "$tag" "$assets" || settled=$?
+    # A trial run ends with the update, whatever came of it: it never gets as far as signing.
+    [ -z "${SIGN_TRIAL:-}" ] || die "${why:-it took no signer from $tag.}"
     # A draft is signed (again, if an earlier run stopped before publishing it) and then
     # published; only a public release can already be on the site.
-    if [ "$draft" != true ] && grep -qx dnf-repo.tar.gz <<<"$assets"; then site_check "$tag"; exit; fi
+    if [ "$draft" != true ] && grep -qx dnf-repo.tar.gz <<<"$assets"; then
+        # Signed and public already: if its signer could not be taken, say so once.
+        if [ "$settled" = 1 ] && [ "$(cat "$CONF/signer-refused" 2>/dev/null || :)" != "$tag" ]; then
+            keep "$CONF/signer-refused" "$tag" || :
+            notify "Clipperino: the signer could not update itself" "${why%.}. The signer you have keeps working, and it tries again every hour."
+        fi
+        site_check "$tag"
+        exit
+    fi
     # Only once the release has its checksums (the Release workflow adds them with the RPMs).
     grep -qx SHA256SUMS <<<"$assets" || exit 0
-    # After a failure (or a cancelled passphrase prompt) wait an hour before the next try.
     failed="$CONF/auto-failed-$tag"
-    if [ -f "$failed" ] && [ $(( $(date +%s) - $(stat -c %Y "$failed") )) -lt 3600 ]; then exit 0; fi
+    # A release is signed by the signer that came with it, or a newer one. While that is not
+    # settled, it waits.
+    case "$settled" in
+        1)  touch "$failed"
+            if [ -n "$sure" ]; then
+                notify "Clipperino ${tag#v} was NOT signed" "$why"
+            else
+                notify "Clipperino ${tag#v} could not be signed yet" "${why%.}. Trying again in an hour."
+            fi
+            exit 1 ;;
+        2)  exit 0 ;;
+    esac
+    # After a failure (or a cancelled passphrase prompt) wait an hour before the next try.
+    if [ -f "$failed" ] && [ "$(age "$failed")" -lt 3600 ]; then exit 0; fi
     if "$(readlink -f "$0")" "$tag" > "$CONF/auto.log" 2>&1; then
         rm -f "$failed"
         notify "Clipperino ${tag#v} is signed, publishing it now" "You get another notification once it is published."
@@ -744,6 +986,7 @@ case "${1:-}" in
     setup)  shift; cmd_setup "$@" ;;
     backup) shift; cmd_backup "$@" ;;
     auto)   cmd_auto ;;
+    self-check) shift; cmd_self_check "$@" ;;
     enable-auto)  cmd_enable_auto ;;
     disable-auto) cmd_disable_auto ;;
     -h|--help|help) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//' ;;
