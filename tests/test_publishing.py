@@ -723,7 +723,7 @@ class PublishingFiles(unittest.TestCase):
             for line in f.read_text().splitlines():
                 m = re.match(r"\s*(?:-\s*)?uses:\s*(\S+)", line)
                 if m and not m.group(1).startswith("./"):
-                    self.assertRegex(m.group(1), r"^[\w.-]+/[\w./-]+@[0-9a-f]{40}$", f"{f.name}: {line}")
+                    self.assertRegex(m.group(1), r"^[\w.-]+/[\w./-]+@(?:[0-9a-f]{40}|[0-9a-f]{64})$", f"{f.name}: {line}")
                 m = re.match(r"\s*container:\s*(\S+)", line)
                 if m:
                     self.assertRegex(m.group(1), r"^[\w./-]+(:[\w.-]+)?@sha256:[0-9a-f]{64}$", f"{f.name}: {line}")
@@ -747,7 +747,7 @@ class PublishingFiles(unittest.TestCase):
         rel = (ROOT / ".github/workflows/release.yml").read_text()
         self.assertRegex(rel, r"on:\n  push:\n    tags: \[\"v\*\"\]\n  workflow_dispatch:")
         job = rel[rel.index("\n  release:\n"):]
-        self.assertIn("needs: [gate, checks, rpm, deb, arch]", job)
+        self.assertIn("needs: [gate, checks, rpm, deb, arch, all-ten]", job)
         self.assertIn("      id-token: write", job)
         self.assertIn("      attestations: write", job)
         self.assertNotIn("id-token", rel[:rel.index("\n  release:\n")])

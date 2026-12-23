@@ -72,6 +72,7 @@ jobs:
     permissions:
       contents: read       # the checkout, and the earlier release's package for the upgrade test
     outputs:
+      sums: ${{ steps.sums.outputs.sums }}
       version: ${{ steps.version.outputs.version }}
     container: fedora:45@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c  # pinned; bump on purpose
     steps:
@@ -111,6 +112,12 @@ jobs:
           sh build-aux/pack.sh
           cp dist/clipperino@djshiye.github.io.shell-extension.zip out/
 
+      # The release job compares the packages with these before it uses them: a job's output can't be
+      # changed by another job, an uploaded file could be.
+      - id: sums
+        name: Their SHA-256 sums
+        run: |
+          { echo 'sums<<END'; (cd out && sha256sum -- *); echo END; } >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: release-rpms
@@ -129,6 +136,8 @@ jobs:
     container: ubuntu:26.10@sha256:29ac5e68db830ab61b7d77c1ffdb78c73f0631de88a5d77bf4399868f64f38dd  # pinned; bump on purpose
     permissions:
       contents: read
+    outputs:
+      sums: ${{ steps.sums.outputs.sums }}
     steps:
       - name: Tools
         run: apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends git ca-certificates python3 >/dev/null
@@ -170,6 +179,12 @@ jobs:
           test "${PIPESTATUS[0]}" -eq 0
           ! grep -E 'NO_PUBKEY|clipperino' /tmp/update.log
         shell: bash
+      # The release job compares the packages with these before it uses them: a job's output can't be
+      # changed by another job, an uploaded file could be.
+      - id: sums
+        name: Their SHA-256 sums
+        run: |
+          { echo 'sums<<END'; (cd out && sha256sum -- *); echo END; } >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: deb
@@ -185,6 +200,8 @@ jobs:
     container: archlinux@sha256:375a401bb3c6376b37f40b6dfa25067db37ec78d0b7af67ae6315f43a0184a9d  # pinned; bump on purpose
     permissions:
       contents: read
+    outputs:
+      sums: ${{ steps.sums.outputs.sums }}
     steps:
       - name: Tools
         run: pacman -Syu --noconfirm --needed base-devel git python >/dev/null
@@ -209,6 +226,12 @@ jobs:
           test "$(GSETTINGS_BACKEND=memory gsettings get org.gnome.shell.extensions.clipperino toggle-history)" = "['<Super><Shift>v']"
           pacman -R --noconfirm clipperino >/dev/null
           test ! -e "$ext"
+      # The release job compares the packages with these before it uses them: a job's output can't be
+      # changed by another job, an uploaded file could be.
+      - id: sums
+        name: Their SHA-256 sums
+        run: |
+          { echo 'sums<<END'; (cd out && sha256sum -- *); echo END; } >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: arch
@@ -216,10 +239,23 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  # The new package among the other nine modules: all ten start together in a real GNOME on Fedora,
+  # Ubuntu and Arch, and nothing is released when one of them stops working. The check is Elite's
+  # (https://github.com/djshiye/Elite/tree/main/tests/smoke/all-ten), the same for all six modules. It can
+  # only read.
+  all-ten:
+    needs: [gate, rpm, deb, arch]
+    uses: djshiye/Elite/.github/workflows/all-ten.yml@0087a66a210f71866f6abb958ab239c7355753f87e7c7495618856ae205424c5
+    permissions:
+      contents: read
+    with:
+      module: clipperino
+      rpm: release-rpms
+
   # The last step: needs everything above. Puts the packages together, records where they
   # came from, and makes the draft release.
   release:
-    needs: [gate, checks, rpm, deb, arch]
+    needs: [gate, checks, rpm, deb, arch, all-ten]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -245,6 +281,18 @@ jobs:
         with:
           name: arch
           path: out
+
+      - name: The packages are the ones that were built
+        env:
+          SUMS: |
+            ${{ needs.rpm.outputs.sums }}
+            ${{ needs.deb.outputs.sums }}
+            ${{ needs.arch.outputs.sums }}
+        run: |
+          cd out
+          sed '/^ *$/d; s/^ *//' <<< "$SUMS" > ../sums
+          sha256sum --check --strict ../sums
+          test "$(ls | wc -l)" -eq "$(wc -l < ../sums)"
 
       - name: Fixed names and checksums
         run: |
