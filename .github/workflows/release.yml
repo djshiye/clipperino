@@ -99,11 +99,6 @@ jobs:
           rpmbuild -bb packaging/clipperino.spec
           cp ~/rpmbuild/RPMS/noarch/clipperino-"$VER"-*.noarch.rpm out/
 
-      - name: Install, upgrade and remove on Fedora
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: bash packaging/rpm-install-test.sh out "$VER" "$GITHUB_REPOSITORY"
-
       # The bundle extensions.gnome.org takes, and the manual install for other distributions.
       # gnome-extensions comes with gnome-shell, installed by name in the first step: the install test
       # removes Clipperino again, and dnf then takes away what only Clipperino needed.
@@ -113,11 +108,13 @@ jobs:
           cp dist/clipperino@djshiye.github.io.shell-extension.zip out/
 
       # The release job compares the packages with these before it uses them: a job's output can't be
-      # changed by another job, an uploaded file could be.
+      # changed by another job, an uploaded file could be. They are taken, and the packages uploaded, before
+      # anything here installs or runs them.
       - id: sums
         name: Their SHA-256 sums
         run: |
           { echo 'sums<<END'; (cd out && sha256sum -- *); echo END; } >> "$GITHUB_OUTPUT"
+
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: release-rpms
@@ -126,6 +123,11 @@ jobs:
             out/*.zip
           if-no-files-found: error
           retention-days: 1
+
+      - name: Install, upgrade and remove on Fedora
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash packaging/rpm-install-test.sh out "$VER" "$GITHUB_REPOSITORY"
 
   # The Ubuntu package, built once and installed on Ubuntu 26.10 to prove its dependencies
   # resolve there.
@@ -141,13 +143,31 @@ jobs:
     steps:
       - name: Tools
         run: apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends git ca-certificates python3 >/dev/null
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1 (first with SHA-256 repository support: v6.0.3)
+
       - name: Build
         run: |
           git config --global --add safe.directory "$PWD"
           ver="$(sh packaging/version.sh)"
           sh packaging/deb/build-deb.sh "$ver" out
           test "$(python3 -I packaging/repo_index.py deb-info out/clipperino_"$ver"-1_all.deb)" = "clipperino $ver-1"
+
+      # The release job compares the packages with these before it uses them: a job's output can't be
+      # changed by another job, an uploaded file could be. They are taken, and the packages uploaded, before
+      # anything here installs or runs them.
+      - id: sums
+        name: Their SHA-256 sums
+        run: |
+          { echo 'sums<<END'; (cd out && sha256sum -- *); echo END; } >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: deb
+          path: out/*.deb
+          if-no-files-found: error
+          retention-days: 1
+
       - name: Installs on Ubuntu
         env:
           DEBIAN_FRONTEND: noninteractive
@@ -170,6 +190,7 @@ jobs:
           apt-get remove -y -qq clipperino >/dev/null
           test ! -e "$ext"
         shell: bash
+
       # `apt remove` takes the key away, so it must take the apt source with it, or every
       # later `apt update` fails (NO_PUBKEY).
       - name: apt update works after removal
@@ -179,18 +200,6 @@ jobs:
           test "${PIPESTATUS[0]}" -eq 0
           ! grep -E 'NO_PUBKEY|clipperino' /tmp/update.log
         shell: bash
-      # The release job compares the packages with these before it uses them: a job's output can't be
-      # changed by another job, an uploaded file could be.
-      - id: sums
-        name: Their SHA-256 sums
-        run: |
-          { echo 'sums<<END'; (cd out && sha256sum -- *); echo END; } >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
-        with:
-          name: deb
-          path: out/*.deb
-          if-no-files-found: error
-          retention-days: 1
 
   # The Arch package, built with makepkg and installed on Arch the same way.
   arch:
@@ -205,7 +214,9 @@ jobs:
     steps:
       - name: Tools
         run: pacman -Syu --noconfirm --needed base-devel git python >/dev/null
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1 (first with SHA-256 repository support: v6.0.3)
+
       - name: Build
         run: |
           useradd -m builder
@@ -213,6 +224,22 @@ jobs:
           ver="$(sh packaging/version.sh)"
           su builder -c "git config --global --add safe.directory '$PWD' && sh packaging/arch/build-pkg.sh '$ver' out"
           test "$(python3 -I packaging/repo_index.py pkg-info out/clipperino-"$ver"-1-any.pkg.tar.xz)" = "clipperino $ver-1"
+
+      # The release job compares the packages with these before it uses them: a job's output can't be
+      # changed by another job, an uploaded file could be. They are taken, and the packages uploaded, before
+      # anything here installs or runs them.
+      - id: sums
+        name: Their SHA-256 sums
+        run: |
+          { echo 'sums<<END'; (cd out && sha256sum -- *); echo END; } >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: arch
+          path: out/*.pkg.tar.xz
+          if-no-files-found: error
+          retention-days: 1
+
       - name: Installs on Arch
         run: |
           ver="$(sh packaging/version.sh)"
@@ -226,18 +253,6 @@ jobs:
           test "$(GSETTINGS_BACKEND=memory gsettings get org.gnome.shell.extensions.clipperino toggle-history)" = "['<Super><Shift>v']"
           pacman -R --noconfirm clipperino >/dev/null
           test ! -e "$ext"
-      # The release job compares the packages with these before it uses them: a job's output can't be
-      # changed by another job, an uploaded file could be.
-      - id: sums
-        name: Their SHA-256 sums
-        run: |
-          { echo 'sums<<END'; (cd out && sha256sum -- *); echo END; } >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
-        with:
-          name: arch
-          path: out/*.pkg.tar.xz
-          if-no-files-found: error
-          retention-days: 1
 
   # The new package among the other nine modules: all ten start together in a real GNOME on Fedora,
   # Ubuntu and Arch, and nothing is released when one of them stops working. The check is Elite's
