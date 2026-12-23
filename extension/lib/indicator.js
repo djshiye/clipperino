@@ -114,8 +114,8 @@ function label(text, styleClass, props = {}) {
 
 const ClipRow = GObject.registerClass(
 class ClipRow extends PopupMenu.PopupBaseMenuItem {
-    _init(item, store, callbacks) {
-        super._init({style_class: `clipperino-row clipperino-row-${item.kind}`});
+    constructor(item, store, callbacks) {
+        super({style_class: `clipperino-row clipperino-row-${item.kind}`});
         this.item = item;
         this._store = store;
         this._callbacks = callbacks;
@@ -326,8 +326,8 @@ function iconButton(iconName, accessibleName, extraClass = '') {
 
 export const ClipIndicator = GObject.registerClass(
 class ClipIndicator extends PanelMenu.Button {
-    _init(extension, store, paster) {
-        super._init(0.5, _('Clipboard History'));
+    constructor(extension, store, paster) {
+        super(0.5, _('Clipboard History'));
         this._ext = extension;
         this._settings = extension.getSettings();
         this._store = store;
