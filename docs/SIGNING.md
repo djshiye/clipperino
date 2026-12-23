@@ -105,8 +105,9 @@ Not protected:
 
 - **Code that reaches `main`.** The checks prove that a package was built by the Release workflow
   from a commit on `main`, not that the commit is good. Anyone who can push or merge to `main` (or
-  who gets into Dino's GitHub account) can release, and Dino's PC will sign it. Branch protection
-  on `main` and reviewing what is merged are what guard that.
+  who gets into Dino's GitHub account) can release, and Dino's PC will sign it. A release also
+  brings the signer that Dino's PC runs from then on (see "The signer updates itself"). The pull
+  request rule on `main` and reviewing what is merged are what guard that.
 - **Dino's PC.** Whoever controls it can sign anything with the key.
 - **Holding updates back.** Someone who controls the website can stop serving new versions, or keep
   serving the current signed one. They can't serve an unsigned or changed package.
@@ -145,6 +146,7 @@ gh auth status || gh auth login
 mkdir -p ~/.local/bin
 curl -fsSL https://raw.githubusercontent.com/djshiye/clipperino/main/packaging/clipperino-sign -o ~/.local/bin/clipperino-sign
 chmod +x ~/.local/bin/clipperino-sign
+rm -f ~/.config/clipperino-signing/signer-release   # a copy from main: see "The signer updates itself"
 clipperino-sign setup
 ```
 
@@ -155,24 +157,90 @@ want), checks that it can sign, and saves the public key to
 
 ## The signer updates itself
 
-The signer on your PC is a copy of `packaging/clipperino-sign`. Since 2026-12-21 it keeps itself up to
-date: each time the timer runs it, it first fetches `packaging/clipperino-sign` from `main` and, when that
-differs, checks that it is a whole bash script of this signer for `djshiye/clipperino` (`bash -n`, the
-repository name, the `auto` command) and swaps itself for it, then carries on as the new version.
-You get a notification when that happens. A copy that fails any check is ignored and the old one
-keeps working.
+The signer on your PC is a copy of `packaging/clipperino-sign`. It keeps itself up to date, so a change
+to it never needs your hands. It takes a new copy of itself from one place only: **a release**.
 
-This trusts nothing new: every package the timer signs is built from `main` already, so whoever
-could change the signer on `main` could already ship a package that your PC installs.
+Each time the timer runs, it looks at the newest release. If that release is newer than the one its
+own copy came with, it:
 
-A signer older than this (before 2026-12-21) can't update itself. Replace it once, the last time
-by hand:
+1. checks the release: the tag points at a commit on `main`; every file in the release's
+   `SHA256SUMS` matches its checksum and has a build provenance attestation from `release.yml`
+   for exactly that commit; and every RPM in it is of the tag's version (so files that were
+   really built for an older release can't pass under a new tag);
+2. takes `packaging/clipperino-sign` from exactly that commit;
+3. checks that it is a whole signer for `djshiye/clipperino`, and lets the new copy show on your PC
+   that it starts (its tools are installed, it finds your key) and that it can do this same
+   update itself. For that the new copy makes a trial run: a copy of it, noted as the signer of
+   an older release and with its notes in a folder of its own, has to take the signer from this
+   very release and end up as the same file. While it is on trial it can sign nothing;
+4. keeps the copy it replaces as `~/.config/clipperino-signing/signer-before`, swaps itself for the new
+   one and carries on as the new copy, which then signs that release.
+
+You get a notification when that happens, with a link to what changed in the signer.
+
+A release is signed only by the signer that came with it, or a newer one. If a step above fails,
+nothing is swapped, and that release is not signed for now: you get **"could not be signed yet"**
+or **"was NOT signed"** with the reason, the signer you have stays as it is, and it tries again an
+hour later. The reason is also in `~/.config/clipperino-signing/self-update.log`. (For a release that
+is signed and public already, the notification is **"the signer could not update itself"**, once.)
+
+What this gives you:
+
+- **A change that is only on `main` does nothing on your PC.** Until 2026-12-23 the signer took its
+  newest copy straight from `main` every ten minutes, so a change ran on your PC, next to the key,
+  within minutes of a merge and before any test had finished. Now it arrives with the next release,
+  after the Release workflow ran the tests and built the packages from that commit.
+- **No going back.** The signer of an older release is never taken, also not when a newer release
+  is deleted, and not when someone puts a higher tag on an older release's commit and files.
+- **A new copy that could not take the next one is never taken.** It has to do this very update
+  in a trial run first, so one bad release can't leave your PC with a signer that is stuck.
+- **Nothing waits for ever.** A call to GitHub that hangs is cut off after 30 minutes and a new
+  copy's trial after 25, so a run can't keep the lock and stop the runs after it.
+- **A way back for you.** `install -m 755 ~/.config/clipperino-signing/signer-before ~/.local/bin/clipperino-sign`
+  puts the previous copy back. It stays until the next release.
+
+What it does not give you: someone who can put commits on `main` and start a release still decides
+what the signer is, just as they decide what is in the packages (see "Not protected" above). A
+signer is worth more to them than one package, because it runs as you, on your PC, next to the key.
+That is what the pull request rule on `main` is for.
+
+A release never changes once it is out, and the signer looks at each release once. So a fix to the
+signer needs a new version: building the same version again brings the same commit, and with it
+the same signer.
+
+The first time a copy runs on a PC (`~/.config/clipperino-signing/signer-release` does not exist yet)
+it takes nothing: it checks the newest release as above and notes it. You installed that copy from
+`main`, which is at least as new as the newest release, so only a later release can bring a newer
+signer.
+
+For whoever changes the Release workflow or the signer: the copies on PCs follow a new release
+only while these stay as they are. A change to any of them has to come in two releases: first a
+signer that knows the new way, then the change itself. Otherwise the signers on PCs can't follow,
+and have to be replaced by hand.
+
+- The signer's path, `packaging/clipperino-sign`, and release tags of the form `v1.2.3`.
+- The release has `SHA256SUMS`, and every file named in it has an attestation from
+  `.github/workflows/release.yml` (under that name) for the tag's commit.
+- The release has an RPM whose version is the tag's.
+- `clipperino-sign self-check TAG` prints `signer ready` as its last line.
+- The new signer needs no tool that is not on the PC yet.
+
+Signers from 2026-12-21 to 2026-12-23 (they take their newest copy from `main`) move to this one
+by themselves, the last time from `main`, and note the newest release in the same run. One thing
+to mind on that day: merge this change while no release is being built or waiting to be signed. A
+release built before the change brings the old signer, which the new one can't try out, so it
+would not be signed, and that version would have to be released again under the next number.
+
+A signer older than 2026-12-21 can't update itself. Replace it once, the last time by hand:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/djshiye/clipperino/main/packaging/clipperino-sign -o ~/.local/bin/clipperino-sign.new &&
 bash -n ~/.local/bin/clipperino-sign.new && chmod +x ~/.local/bin/clipperino-sign.new &&
-mv ~/.local/bin/clipperino-sign.new ~/.local/bin/clipperino-sign
+mv ~/.local/bin/clipperino-sign.new ~/.local/bin/clipperino-sign && rm -f ~/.config/clipperino-signing/signer-release
 ```
+
+(The last part makes the next run count as this copy's first, so the copy from `main` is not
+swapped for the newest release's.)
 
 ## Protect the v* tags (once, in GitHub's settings)
 

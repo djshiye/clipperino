@@ -58,3 +58,5 @@ jobs:
         run: |
           for f in packaging/*.sh packaging/clipperino-sign packaging/deb/*.sh packaging/deb/postinst packaging/deb/postrm packaging/arch/*.sh packaging/arch/PKGBUILD; do bash -n "$f"; done
           python3 -I -m unittest discover -s tests -p 'test_*.py' -v
+          # The signer keeps itself up to date only from a release it has checked.
+          python3 -I packaging/sign-update-test.py
